@@ -1,3 +1,199 @@
 from django.db import models
+from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
+from django.core.validators import MinValueValidator, MaxValueValidator
+from decimal import Decimal
 
-# Create your models here.
+# ---------- Managers ----------
+class UsuarioManager(BaseUserManager):
+    def create_user(self, username, email, password=None, **extra_fields):
+        if not username:
+            raise ValueError('El username es obligatorio')
+        email = self.normalize_email(email)
+        user = self.model(username=username, email=email, **extra_fields)
+        user.set_password(password)   # hashea aquí (AbstractBaseUser)
+        user.save(using=self._db)
+        return user
+
+    def create_superuser(self, username, email, password=None, **extra_fields):
+        extra_fields.setdefault('activo', True)
+        return self.create_user(username, email, password, **extra_fields)
+
+
+# ---------- 1. ROL ----------
+class Rol(models.Model):
+    id_rol = models.AutoField(primary_key=True)
+    nombre = models.CharField(max_length=30, unique=True)
+    descripcion = models.CharField(max_length=150, null=True, blank=True)
+
+    class Meta:
+        db_table = 'ROL'
+
+    def __str__(self):
+        return self.nombre
+
+
+# ---------- 2. USUARIO ----------
+class Usuario(AbstractBaseUser):
+    # AbstractBaseUser ya trae: set_password(), check_password() y last_login.
+    # Con db_column mapeamos los nombres exactos del diccionario de datos.
+
+    id_usuario = models.AutoField(primary_key=True)
+    fk_rol = models.ForeignKey(Rol, on_delete=models.PROTECT, db_column='id_rol',
+                               related_name='usuarios')
+    username = models.CharField(max_length=50, unique=True)          # AbstractBaseUser NO lo trae
+    email = models.EmailField(max_length=120, unique=True)
+    password = models.CharField(db_column='password_hash', max_length=128)  # heredado, renombrado
+    nombres = models.CharField(max_length=80)
+    apellidos = models.CharField(max_length=80)
+    activo = models.BooleanField(default=True)
+    fecha_registro = models.DateTimeField(auto_now_add=True)
+    last_login = models.DateTimeField(db_column='ultimo_acceso', null=True, blank=True)
+
+    objects = UsuarioManager()
+
+    USERNAME_FIELD = 'username'
+    REQUIRED_FIELDS = ['email', 'nombres', 'apellidos', 'fk_rol']
+
+    class Meta:
+        db_table = 'USUARIO'
+
+    @property
+    def is_active(self):
+        return self.activo
+
+    def __str__(self):
+        return f"{self.nombres} {self.apellidos} ({self.username})"
+
+
+# ---------- 3. DATASETM ----------
+class Dataset(models.Model):
+    id_dataset = models.AutoField(primary_key=True)
+    fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
+                                   related_name='datasets')
+    nombre = models.CharField(max_length=80)
+    version = models.CharField(max_length=20)
+    descripcion = models.CharField(max_length=300, null=True, blank=True)
+    fecha_creacion = models.DateTimeField(auto_now_add=True)   # auto_now_add, NO auto_now
+
+    class Meta:
+        db_table = 'DATASETM'
+        unique_together = ('nombre', 'version')   # "UNIQUE con nombre"
+
+    def __str__(self):
+        return f"{self.nombre} v{self.version}"
+
+
+# ---------- 4. IMAGEN ----------
+def ruta_imagen(instance, filename):
+    # guarda en: MEDIA_ROOT/datasets/<id_dataset>/<archivo>
+    return f"datasets/{instance.fk_dataset_id}/{filename}"
+
+
+class Imagen(models.Model):
+    N1 = [('PLASTICO', 'Plástico'), ('MINERAL', 'Mineral')]
+    N4 = [('FRAGMENTO', 'Fragmento'), ('ESFERA', 'Esfera'), ('IRREGULAR', 'Irregular')]
+    FUENTE = [('LABORATORIO', 'Laboratorio'),
+              ('DATASET_SECUNDARIO', 'Dataset secundario'),
+              ('SINTETICA', 'Sintética')]
+
+    id_imagen = models.AutoField(primary_key=True)
+    fk_dataset = models.ForeignKey(Dataset, on_delete=models.PROTECT, db_column='id_dataset',
+                                   related_name='imagenes')
+    ruta_archivo = models.FileField(upload_to=ruta_imagen, max_length=260)
+    hash_sha256 = models.CharField(max_length=64, unique=True)
+    etiqueta_n1 = models.CharField(max_length=20, choices=N1)
+    etiqueta_n2 = models.CharField(max_length=20, null=True, blank=True)   # polímero; NULL si mineral
+    etiqueta_n3 = models.CharField(max_length=20)                          # color dominante
+    etiqueta_n4 = models.CharField(max_length=20, choices=N4)
+    fuente = models.CharField(max_length=20, choices=FUENTE)
+    fecha_carga = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'IMAGEN'
+
+    def __str__(self):
+        return self.ruta_archivo.name
+
+
+# ---------- 5. MUESTRA ----------
+class Muestra(models.Model):
+    id_muestra = models.AutoField(primary_key=True)
+    fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
+                                   related_name='muestras')
+    codigo = models.CharField(max_length=20, unique=True)
+    punto_monitoreo = models.CharField(max_length=120)
+    latitud = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True,
+                                  validators=[MinValueValidator(-90), MaxValueValidator(90)])
+    longitud = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True,
+                                   validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    fecha_colecta = models.DateField()                        # DATE, no DATETIME
+    observaciones = models.CharField(max_length=300, null=True, blank=True)
+    fecha_registro = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'MUESTRA'
+
+    def __str__(self):
+        return self.codigo
+
+
+# ---------- 6. ANALISIS ----------
+class Analisis(models.Model):
+    ESTADOS = [('EN_COLA', 'En cola'), ('EN_PROCESO', 'En proceso'),
+               ('COMPLETADO', 'Completado'), ('ERROR', 'Error')]
+
+    id_analisis = models.AutoField(primary_key=True)
+    fk_muestra = models.ForeignKey(Muestra, on_delete=models.PROTECT, db_column='id_muestra',
+                                   related_name='analisis')
+    fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
+                                   related_name='analisis')
+    modelo_version = models.CharField(max_length=20)
+    id_tarea = models.CharField(max_length=64, null=True, blank=True)   # id de la tarea Celery
+    fecha_analisis = models.DateTimeField(auto_now_add=True)
+    ruta_imagen_original = models.FileField(upload_to='analisis/originales/', max_length=260)
+    ruta_imagen_segmentada = models.FileField(upload_to='analisis/segmentadas/',
+                                              max_length=260, null=True, blank=True)
+    canal_led = models.CharField(max_length=20)
+    tiempo_procesamiento_s = models.DecimalField(max_digits=6, decimal_places=2,
+                                                 null=True, blank=True,
+                                                 validators=[MinValueValidator(0)])
+    estado = models.CharField(max_length=15, choices=ESTADOS, default='EN_COLA')
+
+    class Meta:
+        db_table = 'ANALISIS'
+
+    def __str__(self):
+        return f"Análisis #{self.id_analisis} – {self.fk_muestra.codigo}"
+
+
+# ---------- 7. PARTICULA ----------
+class Particula(models.Model):
+    id_particula = models.AutoField(primary_key=True)
+    fk_analisis = models.ForeignKey(Analisis, on_delete=models.PROTECT, db_column='id_analisis',
+                                    related_name='particulas')
+    area_um2 = models.DecimalField(max_digits=12, decimal_places=2,
+                                   validators=[MinValueValidator(0.01)])
+    perimetro_um = models.DecimalField(max_digits=12, decimal_places=2,
+                                       validators=[MinValueValidator(0.01)])
+    circularidad = models.DecimalField(max_digits=5, decimal_places=4,
+                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+    convexidad = models.DecimalField(max_digits=5, decimal_places=4,
+                                     validators=[MinValueValidator(0), MaxValueValidator(1)])
+    clase_n1 = models.CharField(max_length=20)
+    confianza_n1 = models.DecimalField(max_digits=5, decimal_places=4,
+                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+    clase_n2 = models.CharField(max_length=20, null=True, blank=True)      # NULL si es mineral
+    confianza_n2 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
+                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+    clase_n3 = models.CharField(max_length=20)
+    confianza_n3 = models.DecimalField(max_digits=5, decimal_places=4,
+                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+    clase_n4 = models.CharField(max_length=20)
+    confianza_n4 = models.DecimalField(max_digits=5, decimal_places=4,
+                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+
+    class Meta:
+        db_table = 'PARTICULA'
+
+    def __str__(self):
+        return f"Partícula #{self.id_particula}"
