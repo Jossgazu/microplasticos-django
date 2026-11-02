@@ -1,15 +1,22 @@
+import hashlib
 from decimal import Decimal
 
+from django.contrib.auth.password_validation import validate_password
+from django.db.models import Q
+from drf_spectacular.utils import extend_schema_field
+from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import (
     TokenObtainPairSerializer as SimpleJWTTokenObtainPairSerializer,
 )
 
-from .models import Analisis, Muestra, Particula, Usuario
+from .models import Analisis, Dataset, Entrenamiento, Muestra, Particula, Rol, Usuario
+from .services.entrenamiento import DatasetInvalidoError, inspeccionar_dataset
 
 
 class UsuarioSerializer(serializers.ModelSerializer):
     rol = serializers.CharField(source="fk_rol.nombre", read_only=True)
+    nombre_completo = serializers.SerializerMethodField()
 
     class Meta:
         model = Usuario
@@ -19,11 +26,76 @@ class UsuarioSerializer(serializers.ModelSerializer):
             "email",
             "nombres",
             "apellidos",
+            "nombre_completo",
             "rol",
+            "activo",
+            "fecha_registro",
         )
+
+    @extend_schema_field(serializers.CharField)
+    def get_nombre_completo(self, obj):
+        return f"{obj.nombres} {obj.apellidos}".strip()
+
+
+class RegistroSerializer(serializers.Serializer):
+    nombre_completo = serializers.CharField(max_length=160, write_only=True)
+    email = serializers.EmailField(max_length=120, write_only=True)
+    password = serializers.CharField(
+        min_length=8, max_length=128, write_only=True, style={"input_type": "password"}
+    )
+
+    def validate_nombre_completo(self, valor):
+        if not valor.strip():
+            raise serializers.ValidationError("El nombre completo es obligatorio.")
+        return " ".join(valor.split())
+
+    def validate_email(self, valor):
+        email = valor.lower()
+        if Usuario.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError("Ya existe una cuenta con este correo.")
+        return email
+
+    def validate_password(self, valor):
+        validate_password(valor)
+        return valor
+
+    def create(self, validated_data):
+        nombre = validated_data["nombre_completo"]
+        nombres, separador, apellidos = nombre.partition(" ")
+        email = validated_data["email"]
+        prefijo = email.split("@", maxsplit=1)[0][:41]
+        huella = hashlib.sha256(email.encode("utf-8")).hexdigest()[:8]
+        rol, _ = Rol.objects.get_or_create(
+            nombre="INVESTIGADOR",
+            defaults={"descripcion": "Gestiona muestras y ejecuta análisis."},
+        )
+        return Usuario.objects.create_user(
+            username=f"{prefijo}-{huella}",
+            email=email,
+            password=validated_data["password"],
+            nombres=nombres,
+            apellidos=apellidos if separador else "",
+            fk_rol=rol,
+        )
+
+    def to_representation(self, instance):
+        return UsuarioSerializer(instance).data
+
+
+class AutenticacionSerializer(serializers.Serializer):
+    access = serializers.CharField(read_only=True)
+    refresh = serializers.CharField(read_only=True)
+    user = UsuarioSerializer(read_only=True)
 
 
 class TokenObtainPairSerializer(SimpleJWTTokenObtainPairSerializer):
+    username = serializers.CharField(required=False)
+    email = serializers.CharField(required=False, write_only=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields[self.username_field].required = False
+
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
@@ -34,9 +106,23 @@ class TokenObtainPairSerializer(SimpleJWTTokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        identificador = attrs.get("email") or attrs.get("username")
+        if not identificador:
+            raise serializers.ValidationError(
+                {"email": "Debe indicar el correo o el nombre de usuario."}
+            )
+        usuario = Usuario.objects.filter(
+            Q(username=identificador) | Q(email__iexact=identificador)
+        ).first()
+        if usuario is not None:
+            attrs["username"] = usuario.username
         data = super().validate(attrs)
         data["user"] = UsuarioSerializer(self.user).data
         return data
+
+
+class CerrarSesionSerializer(serializers.Serializer):
+    refresh = serializers.CharField(write_only=True)
 
 
 class MuestraSerializer(serializers.ModelSerializer):
@@ -74,14 +160,36 @@ class ParticulaSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Particula
-        fields = "__all__"
-        read_only_fields = ("id_particula",)
+        fields = (
+            "id_particula",
+            "area_um2",
+            "perimetro_um",
+            "circularidad",
+            "convexidad",
+            "clase_n1",
+            "confianza_n1",
+            "clase_n2",
+            "confianza_n2",
+            "clase_n3",
+            "confianza_n3",
+            "clase_n4",
+            "confianza_n4",
+        )
+        read_only_fields = fields
+
+
+class ResumenAnalisisSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    fibra = serializers.IntegerField()
+    fragmento = serializers.IntegerField()
+    confianza_media = serializers.FloatField()
 
 
 class AnalisisSerializer(serializers.ModelSerializer):
     muestra = MuestraResumenSerializer(source="fk_muestra", read_only=True)
     total_particulas = serializers.IntegerField(source="particulas.count", read_only=True)
     particulas = ParticulaSerializer(many=True, read_only=True)
+    resumen = serializers.SerializerMethodField()
     ruta_imagen_original = serializers.SerializerMethodField()
     ruta_imagen_segmentada = serializers.SerializerMethodField()
 
@@ -99,6 +207,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "tiempo_procesamiento_s",
             "estado",
             "total_particulas",
+            "resumen",
             "particulas",
         )
         read_only_fields = fields
@@ -113,24 +222,46 @@ class AnalisisSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         return request.build_absolute_uri(url) if request else url
 
+    @extend_schema_field(serializers.URLField(allow_null=True))
     def get_ruta_imagen_original(self, obj):
         return self._file_url(obj.ruta_imagen_original)
 
+    @extend_schema_field(serializers.URLField(allow_null=True))
     def get_ruta_imagen_segmentada(self, obj):
         return self._file_url(obj.ruta_imagen_segmentada)
+
+    @extend_schema_field(ResumenAnalisisSerializer)
+    def get_resumen(self, obj):
+        particulas = list(obj.particulas.all())
+        total = len(particulas)
+        return {
+            "total": total,
+            "fibra": sum(p.clase_n4 == "FIBRA" for p in particulas),
+            "fragmento": sum(p.clase_n4 == "FRAGMENTO" for p in particulas),
+            "confianza_media": round(
+                sum(float(p.confianza_n4) for p in particulas) / total, 4
+            )
+            if total
+            else 0.0,
+        }
 
 
 class AnalisisCreateSerializer(serializers.ModelSerializer):
     muestra = serializers.PrimaryKeyRelatedField(
-        queryset=Muestra.objects.all(), source="fk_muestra"
+        queryset=Muestra.objects.all(), source="fk_muestra", required=False
+    )
+    muestra_id = serializers.PrimaryKeyRelatedField(
+        queryset=Muestra.objects.all(), source="fk_muestra", required=False,
+        write_only=True,
     )
     imagen = serializers.FileField(write_only=True, source="ruta_imagen_original")
+    canal_led = serializers.CharField(max_length=20, default="BLANCO")
 
     class Meta:
         model = Analisis
-        fields = ("muestra", "modelo_version", "canal_led", "imagen")
+        fields = ("muestra", "muestra_id", "canal_led", "imagen")
 
-    def validate_muestra(self, muestra):
+    def _validar_propietario(self, muestra):
         request = self.context.get("request")
         if request and muestra.fk_usuario_id != request.user.id_usuario:
             raise serializers.ValidationError(
@@ -138,15 +269,192 @@ class AnalisisCreateSerializer(serializers.ModelSerializer):
             )
         return muestra
 
+    def validate_muestra(self, muestra):
+        return self._validar_propietario(muestra)
+
+    def validate_muestra_id(self, muestra):
+        return self._validar_propietario(muestra)
+
+    def validate(self, attrs):
+        if "fk_muestra" not in attrs:
+            raise serializers.ValidationError(
+                {"muestra": "Debe indicar la muestra que se analizará."}
+            )
+        if self.initial_data.get("muestra") and self.initial_data.get("muestra_id"):
+            raise serializers.ValidationError(
+                {"muestra": "Use solo uno de los campos muestra o muestra_id."}
+            )
+        return attrs
+
     def validate_imagen(self, imagen):
         tipos_permitidos = {"image/jpeg", "image/png", "image/webp"}
+        extensiones_permitidas = {".jpg", ".jpeg", ".png", ".webp"}
+        nombre = imagen.name.lower()
+        if not any(nombre.endswith(extension) for extension in extensiones_permitidas):
+            raise serializers.ValidationError("Formato no permitido. Use JPEG, PNG o WebP.")
         content_type = getattr(imagen, "content_type", None)
         if content_type and content_type not in tipos_permitidos:
-            raise serializers.ValidationError(
-                "Formato no permitido. Use JPEG, PNG o WebP."
-            )
+            raise serializers.ValidationError("Formato no permitido. Use JPEG, PNG o WebP.")
         if imagen.size > 10 * 1024 * 1024:
-            raise serializers.ValidationError(
-                "La imagen no puede superar los 10 MB."
-            )
+            raise serializers.ValidationError("La imagen no puede superar los 10 MB.")
+        try:
+            posicion = imagen.tell()
+            with Image.open(imagen) as imagen_pillow:
+                imagen_pillow.verify()
+            imagen.seek(posicion)
+        except (UnidentifiedImageError, OSError) as exc:
+            raise serializers.ValidationError("El archivo no contiene una imagen válida.") from exc
         return imagen
+
+
+class ReporteAnalisisMetadataSerializer(serializers.Serializer):
+    id_analisis = serializers.IntegerField()
+    muestra = serializers.CharField()
+    punto_monitoreo = serializers.CharField()
+    fecha_colecta = serializers.DateField()
+    fecha_analisis = serializers.DateTimeField()
+    modelo_version = serializers.CharField()
+    canal_led = serializers.CharField()
+    estado = serializers.CharField()
+    tiempo_procesamiento_s = serializers.FloatField(allow_null=True)
+
+
+class ReporteResumenSerializer(serializers.Serializer):
+    total_particulas = serializers.IntegerField()
+    area_total_um2 = serializers.FloatField(allow_null=True)
+    area_promedio_um2 = serializers.FloatField(allow_null=True)
+    area_maxima_um2 = serializers.FloatField(allow_null=True)
+    perimetro_promedio_um = serializers.FloatField(allow_null=True)
+    circularidad_promedio = serializers.FloatField(allow_null=True)
+    convexidad_promedio = serializers.FloatField(allow_null=True)
+
+
+class DistribucionClaseSerializer(serializers.Serializer):
+    clase = serializers.CharField()
+    total = serializers.IntegerField()
+
+
+class ReporteDistribucionSerializer(serializers.Serializer):
+    n1 = DistribucionClaseSerializer(many=True)
+    n2 = DistribucionClaseSerializer(many=True)
+    n3 = DistribucionClaseSerializer(many=True)
+    n4 = DistribucionClaseSerializer(many=True)
+
+
+class AnalisisReporteSerializer(serializers.Serializer):
+    analisis = ReporteAnalisisMetadataSerializer()
+    resumen = ReporteResumenSerializer()
+    distribucion = ReporteDistribucionSerializer()
+
+
+class UsuarioAdminCreateSerializer(serializers.Serializer):
+    nombre_completo = serializers.CharField(max_length=160)
+    username = serializers.CharField(max_length=50)
+    email = serializers.EmailField(max_length=120)
+    password = serializers.CharField(min_length=8, max_length=128, write_only=True)
+    rol = serializers.ChoiceField(choices=("INVESTIGADOR", "ADMINISTRADOR", "INVITADO"), default="INVESTIGADOR")
+    activo = serializers.BooleanField(default=True)
+
+    def validate(self, attrs):
+        nombre = " ".join(attrs["nombre_completo"].split())
+        if len(nombre) < 2:
+            raise serializers.ValidationError({"nombre_completo": "Ingrese el nombre completo."})
+        attrs["nombre_completo"] = nombre
+        if Usuario.objects.filter(username__iexact=attrs["username"]).exists():
+            raise serializers.ValidationError({"username": "Este nombre de usuario ya existe."})
+        if Usuario.objects.filter(email__iexact=attrs["email"]).exists():
+            raise serializers.ValidationError({"email": "Este correo ya está registrado."})
+        validate_password(attrs["password"])
+        return attrs
+
+    def create(self, validated_data):
+        nombre = validated_data["nombre_completo"]
+        nombres, separador, apellidos = nombre.partition(" ")
+        rol = Rol.objects.get_or_create(nombre=validated_data["rol"])[0]
+        return Usuario.objects.create_user(
+            username=validated_data["username"],
+            email=validated_data["email"].lower(),
+            password=validated_data["password"],
+            nombres=nombres,
+            apellidos=apellidos if separador else "",
+            fk_rol=rol,
+            activo=validated_data["activo"],
+        )
+
+
+class UsuarioAdminUpdateSerializer(serializers.Serializer):
+    nombre_completo = serializers.CharField(max_length=160)
+    rol = serializers.ChoiceField(choices=("INVESTIGADOR", "ADMINISTRADOR", "INVITADO"))
+    activo = serializers.BooleanField()
+
+    def update(self, instance, validated_data):
+        nombre = " ".join(validated_data["nombre_completo"].split())
+        nombres, separador, apellidos = nombre.partition(" ")
+        instance.nombres = nombres
+        instance.apellidos = apellidos if separador else ""
+        instance.fk_rol = Rol.objects.get_or_create(nombre=validated_data["rol"])[0]
+        instance.activo = validated_data["activo"]
+        instance.save(update_fields=["nombres", "apellidos", "fk_rol", "activo"])
+        return instance
+
+
+class DatasetSerializer(serializers.ModelSerializer):
+    archivo = serializers.FileField(write_only=True)
+    archivo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Dataset
+        fields = (
+            "id_dataset", "nombre", "version", "descripcion", "archivo",
+            "archivo_url", "total_imagenes", "fecha_creacion",
+        )
+        read_only_fields = ("id_dataset", "total_imagenes", "fecha_creacion", "archivo_url")
+
+    def validate_archivo(self, archivo):
+        try:
+            self.context["total_imagenes"] = inspeccionar_dataset(archivo)
+        except DatasetInvalidoError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return archivo
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_archivo_url(self, obj):
+        if not obj.archivo:
+            return None
+        request = self.context.get("request")
+        return request.build_absolute_uri(obj.archivo.url) if request else obj.archivo.url
+
+
+class EntrenamientoSerializer(serializers.ModelSerializer):
+    dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True)
+    dataset_nombre = serializers.CharField(source="fk_dataset.nombre", read_only=True)
+    dataset_version = serializers.CharField(source="fk_dataset.version", read_only=True)
+    dataset_imagenes = serializers.IntegerField(source="fk_dataset.total_imagenes", read_only=True)
+    modelo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Entrenamiento
+        fields = (
+            "id_entrenamiento", "dataset", "dataset_nombre", "dataset_version",
+            "dataset_imagenes", "version", "estado", "epocas_totales",
+            "epoca_actual", "metricas", "modelo_url", "error", "activo",
+            "fecha_inicio", "fecha_fin",
+        )
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_modelo_url(self, obj):
+        if not obj.ruta_modelo:
+            return None
+        request = self.context.get("request")
+        return request.build_absolute_uri(obj.ruta_modelo.url) if request else obj.ruta_modelo.url
+
+
+class EntrenamientoCreateSerializer(serializers.Serializer):
+    dataset_id = serializers.PrimaryKeyRelatedField(queryset=Dataset.objects.all(), source="fk_dataset")
+    epocas = serializers.IntegerField(min_value=1, max_value=300, default=50)
+
+    def validate_dataset_id(self, dataset):
+        if not dataset.archivo:
+            raise serializers.ValidationError("El dataset no tiene un archivo ZIP asociado.")
+        return dataset

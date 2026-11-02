@@ -29,7 +29,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = env("SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env("DEBUG")
+DEBUG = env.bool("DEBUG", default=False)
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS')
 
@@ -50,7 +50,9 @@ PROJECT_APPS = [
 THIRD_PARTY_APPS = [
     'rest_framework',
     'corsheaders',
-    'rest_framework_api'
+    'rest_framework_api',
+    'rest_framework_simplejwt.token_blacklist',
+    'drf_spectacular',
 ]
 INSTALLED_APPS = DJANGO_APPS + PROJECT_APPS + THIRD_PARTY_APPS
 
@@ -140,13 +142,35 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(hours=1),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
     "USER_ID_FIELD": "id_usuario",
     "USER_ID_CLAIM": "user_id",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "API de Clasificación y Cuantificación de Microplásticos",
+    "DESCRIPTION": "Autenticación JWT, gestión de muestras y análisis de imágenes con YOLO11.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SECURITY": [{"bearerAuth": []}],
+    "APPEND_COMPONENTS": {
+        "securitySchemes": {
+            "bearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT",
+            }
+        }
+    },
 }
 
 # Static files (CSS, JavaScript, Images)
@@ -155,8 +179,23 @@ SIMPLE_JWT = {
 
 AUTH_USER_MODEL = 'api.Usuario'
 
+CORS_ALLOWED_ORIGINS = env.list(
+    'CORS_ALLOWED_ORIGINS',
+    default=['https://microplasticos.kimi.page', 'http://localhost:5173', 'http://localhost:7100'],
+)
+
+MODEL_PATH = Path(env('MODEL_PATH', default=str(BASE_DIR / 'modelos' / 'best.pt')))
+MODEL_VERSION = env('MODEL_VERSION', default='yolo11m-mp-v1')
+MODEL_SHA256 = env('MODEL_SHA256', default='')
+MODEL_CONFIDENCE = env.float('MODEL_CONFIDENCE', default=0.25)
+MODEL_IMAGE_SIZE = env.int('MODEL_IMAGE_SIZE', default=640)
+MODEL_DEVICE = env('MODEL_DEVICE', default='cpu')
+UM_POR_PIXEL = env.float('UM_POR_PIXEL', default=1.0)
+
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+DATA_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'static'

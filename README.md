@@ -1,0 +1,173 @@
+# Backend de Microplásticos
+
+API REST en Django para registrar muestras, analizar imágenes microscópicas con el modelo YOLO11 del proyecto y consultar o exportar los resultados.
+
+## Funcionalidad incluida
+
+- Registro de investigadores e inicio de sesión con correo o nombre de usuario.
+- Tokens JWT de acceso y refresco, rotación de refresco, cierre de sesión y perfil.
+- Aislamiento de muestras, análisis y resultados por usuario.
+- Validación de imágenes JPEG, PNG y WebP de hasta 10 MB.
+- Inferencia real con `modelos/best.pt`, imagen anotada y partículas persistidas.
+- Reportes agregados y exportación CSV.
+- Administración de usuarios, datasets YOLO en ZIP, reentrenamiento persistente y activación de pesos.
+- Frontend React conectado a todos estos flujos, sin datos simulados.
+- OpenAPI 3, Swagger UI y ReDoc.
+
+## Ejecutar en local
+
+Requisitos: Python 3.12 o superior, `uv` y PostgreSQL.
+
+1. Copia `.env.example` como `.env` y completa los valores de base de datos y `SECRET_KEY`.
+2. Instala dependencias y aplica migraciones:
+
+```bash
+uv sync
+uv run python manage.py migrate
+```
+
+3. Inicia el backend:
+
+```bash
+uv run python manage.py runserver 8000
+```
+
+La API queda en `http://localhost:8000/api/v1/`.
+
+## Docker
+
+```bash
+docker compose up --build
+```
+
+El contenedor instala las bibliotecas necesarias para OpenCV y utiliza el checkpoint incluido en `modelos/best.pt`.
+
+## Documentación OpenAPI
+
+- Swagger UI: `http://localhost:8000/api/docs/swagger/`
+- ReDoc: `http://localhost:8000/api/docs/redoc/`
+- Esquema: `http://localhost:8000/api/schema/`
+- Archivo versionado: `docs/openapi.yaml`
+
+En Swagger, pulsa **Authorize** e introduce `Bearer <access>` para consumir los endpoints protegidos.
+
+## Endpoints principales
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/v1/auth/registro/` | Crea un investigador y devuelve sus tokens. |
+| POST | `/api/v1/auth/token/` | Inicia sesión con `email` o `username` y `password`. |
+| POST | `/api/v1/auth/token/refresh/` | Rota el refresco y devuelve un nuevo acceso. |
+| GET | `/api/v1/auth/perfil/` | Devuelve el usuario autenticado. |
+| POST | `/api/v1/auth/cerrar-sesion/` | Invalida el token de refresco. |
+| GET/POST | `/api/v1/muestras/` | Lista o registra muestras. |
+| GET/POST | `/api/v1/analisis/` | Consulta el historial o ejecuta un análisis multipart. |
+| GET | `/api/v1/analisis/{id}/` | Devuelve detalle, resumen y partículas. |
+| GET | `/api/v1/analisis/{id}/reporte/` | Devuelve el reporte consolidado. |
+| GET | `/api/v1/resultados/exportar/` | Exporta resultados CSV. |
+| GET/POST | `/api/v1/admin/usuarios/` | Lista o crea cuentas; requiere rol administrador. |
+| PATCH | `/api/v1/admin/usuarios/{id}/` | Edita rol, nombre o estado de una cuenta. |
+| GET/POST | `/api/v1/admin/datasets/` | Lista o registra datasets YOLO en ZIP. |
+| GET/POST | `/api/v1/admin/entrenamientos/` | Consulta o lanza trabajos de reentrenamiento. |
+| GET | `/api/v1/admin/entrenamientos/{id}/` | Consulta progreso, métricas y errores. |
+| POST | `/api/v1/admin/entrenamientos/{id}/activar/` | Activa los pesos de un entrenamiento completado. |
+| GET | `/api/v1/admin/modelo/` | Devuelve la configuración del modelo activo. |
+
+Las respuestas de la API usan el envoltorio `{success, status, results}`; los listados también incluyen `count`, `next` y `previous`.
+
+### Registro
+
+```json
+{
+  "nombre_completo": "Josse Gallegos",
+  "email": "josse@example.com",
+  "password": "ClaveSegura2026!"
+}
+```
+
+### Inicio de sesión
+
+```json
+{
+  "email": "josse@example.com",
+  "password": "ClaveSegura2026!"
+}
+```
+
+### Crear un análisis
+
+Petición `multipart/form-data`:
+
+- `muestra_id` (o `muestra`): ID de una muestra del usuario.
+- `imagen`: archivo JPEG, PNG o WebP.
+- `canal_led`: opcional; por defecto `BLANCO`.
+
+El procesamiento es síncrono. Una respuesta 201 contiene el análisis en estado `COMPLETADO`, sus partículas, el resumen y las URL de las imágenes.
+
+## Configuración del modelo
+
+| Variable | Valor inicial | Uso |
+|---|---|---|
+| `MODEL_PATH` | `modelos/best.pt` | Checkpoint de Ultralytics. |
+| `MODEL_VERSION` | `yolo11m-mp-v1` | Versión registrada en cada análisis. |
+| `MODEL_SHA256` | vacío | Si se define, verifica la integridad antes de cargar. |
+| `MODEL_CONFIDENCE` | `0.25` | Umbral mínimo de confianza. |
+| `MODEL_IMAGE_SIZE` | `640` | Tamaño de entrada de YOLO. |
+| `MODEL_DEVICE` | `cpu` | Dispositivo de inferencia. |
+| `UM_POR_PIXEL` | `1.0` | Calibración para convertir píxeles a micrómetros. |
+
+Si el checkpoint entregado está extraído en `code/best.pt/best/`, se reconstruye con:
+
+```bash
+python scripts/empaquetar_modelo.py
+```
+
+### Alcance del modelo actual
+
+El artefacto entregado es un modelo YOLO11 **de detección**, no de segmentación, y reconoce `fibra` y `fragmento`. Por eso `ruta_imagen_segmentada` contiene actualmente la imagen con las detecciones dibujadas, no una máscara de segmentación.
+
+El modelo no clasifica el polímero: `clase_n2` y `confianza_n2` se devuelven como `null`. El color se estima a partir del recorte detectado. Área, perímetro, circularidad y convexidad se aproximan desde la caja delimitadora; para valores físicos representativos debe configurarse `UM_POR_PIXEL` con la calibración del microscopio. Una futura versión con segmentación y clasificadores N1–N4 puede reemplazar el servicio sin cambiar el contrato principal.
+
+## Frontend integrado
+
+Con el backend disponible en `http://localhost:8000`:
+
+```bash
+cd frontend
+npm install
+npm run dev -- --host 127.0.0.1 --port 7100
+```
+
+El frontend usa `VITE_API_URL` si se define; en desarrollo, las rutas `/api` y `/media` se proxyfican a Django. Incluye registro/login, muestras, lotes de imágenes, reintentos, reportes, historial, CSV y administración.
+
+## Pruebas
+
+Suite aislada en SQLite:
+
+```bash
+uv run python manage.py test apps.api --settings=core.test_settings
+```
+
+Prueba de extremo a extremo de la API con el modelo real y `code/predicciones/prueba/LC C4.jpg`:
+
+```bash
+uv run python scripts/smoke_api_real.py
+```
+
+Pruebas del frontend y recorrido integral con backend y modelo reales:
+
+```bash
+cd frontend
+npm run test
+npm run lint
+npm run build
+npm run test:e2e
+```
+
+Para E2E se requieren el backend en el puerto 8000, la cuenta administrativa configurada en `e2e/integration.spec.ts` y los artefactos generados por `scripts/create_e2e_dataset.py`. El entrenamiento pesado no se ejecuta en la suite; su inicio y persistencia se prueban con el ejecutor simulado en las pruebas unitarias del backend.
+
+Regenerar y validar OpenAPI:
+
+```bash
+uv run python manage.py spectacular --file docs/openapi.yaml --validate
+```

@@ -1,23 +1,40 @@
 import csv
 import json
 
+from django.conf import settings
 from django.db.models import Avg, Count, Max, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_api.views import StandardAPIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Muestra, Particula
+from .models import Analisis, Dataset, Entrenamiento, Muestra, Particula, Usuario
+from .permissions import EsAdministrador
 from .serializers import (
     AnalisisCreateSerializer,
+    AnalisisReporteSerializer,
     AnalisisSerializer,
+    AutenticacionSerializer,
+    CerrarSesionSerializer,
+    DatasetSerializer,
+    EntrenamientoCreateSerializer,
+    EntrenamientoSerializer,
     MuestraSerializer,
+    RegistroSerializer,
     TokenObtainPairSerializer,
+    UsuarioAdminCreateSerializer,
+    UsuarioAdminUpdateSerializer,
+    UsuarioSerializer,
 )
+from .services.analisis import ejecutar_analisis
+from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
+from .services.inferencia import ModeloNoDisponibleError
 
 
 def formato_errores(serializer):
@@ -28,9 +45,40 @@ def redondear(valor, decimales=2):
     return round(float(valor), decimales) if valor is not None else None
 
 
+class RegistroView(StandardAPIView):
+    permission_classes = [AllowAny]
+
+    @extend_schema(
+        tags=["Autenticación"],
+        summary="Registrar una cuenta de investigador",
+        request=RegistroSerializer,
+        responses={201: AutenticacionSerializer, 400: None},
+    )
+    def post(self, request):
+        serializer = RegistroSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        usuario = serializer.save()
+        refresh = TokenObtainPairSerializer.get_token(usuario)
+        return self.response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "user": UsuarioSerializer(usuario).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class TokenObtainView(StandardAPIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        tags=["Autenticación"],
+        summary="Iniciar sesión con correo o nombre de usuario",
+        request=TokenObtainPairSerializer,
+        responses={200: AutenticacionSerializer, 401: None},
+    )
     def post(self, request):
         serializer = TokenObtainPairSerializer(
             data=request.data, context={"request": request}
@@ -43,6 +91,12 @@ class TokenObtainView(StandardAPIView):
 class TokenRefreshView(StandardAPIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        tags=["Autenticación"],
+        summary="Renovar el token de acceso",
+        request=TokenRefreshSerializer,
+        responses={200: TokenRefreshSerializer, 401: None},
+    )
     def post(self, request):
         serializer = TokenRefreshSerializer(data=request.data)
         try:
@@ -54,9 +108,49 @@ class TokenRefreshView(StandardAPIView):
         return self.response(serializer.validated_data)
 
 
+class PerfilView(StandardAPIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["Autenticación"], responses=UsuarioSerializer)
+    def get(self, request):
+        return self.response(UsuarioSerializer(request.user).data)
+
+
+class CerrarSesionView(StandardAPIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Autenticación"],
+        summary="Invalidar el token de refresco",
+        request=CerrarSesionSerializer,
+        responses={200: None, 400: None},
+    )
+    def post(self, request):
+        serializer = CerrarSesionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        try:
+            RefreshToken(serializer.validated_data["refresh"]).blacklist()
+        except TokenError as exc:
+            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
+        return self.response({"detail": "Sesión cerrada correctamente."})
+
+
 class MuestraListCreateView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Muestras"],
+        summary="Listar las muestras del usuario",
+        operation_id="muestras_list",
+        parameters=[
+            OpenApiParameter("codigo", str, description="Búsqueda parcial por código."),
+            OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
+            OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
+        ],
+        responses=MuestraSerializer(many=True),
+    )
     def get(self, request):
         muestras = Muestra.objects.filter(fk_usuario=request.user).order_by(
             "-fecha_registro"
@@ -93,6 +187,12 @@ class MuestraListCreateView(StandardAPIView):
         serializer = MuestraSerializer(muestras, many=True)
         return self.paginate(request, serializer.data)
 
+    @extend_schema(
+        tags=["Muestras"],
+        summary="Registrar una muestra",
+        request=MuestraSerializer,
+        responses={201: MuestraSerializer, 400: None},
+    )
     def post(self, request):
         serializer = MuestraSerializer(data=request.data)
         if not serializer.is_valid():
@@ -106,6 +206,18 @@ class MuestraListCreateView(StandardAPIView):
 class AnalisisListCreateView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Análisis"],
+        summary="Consultar el historial de análisis",
+        operation_id="analisis_list",
+        parameters=[
+            OpenApiParameter("estado", str),
+            OpenApiParameter("muestra", int, description="ID de la muestra."),
+            OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
+            OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
+        ],
+        responses=AnalisisSerializer(many=True),
+    )
     def get(self, request):
         analisis = (
             Analisis.objects.filter(fk_usuario=request.user)
@@ -147,6 +259,17 @@ class AnalisisListCreateView(StandardAPIView):
         )
         return self.paginate(request, serializer.data)
 
+    @extend_schema(
+        tags=["Análisis"],
+        summary="Subir una imagen y ejecutar el modelo YOLO11",
+        request=AnalisisCreateSerializer,
+        responses={
+            201: AnalisisSerializer,
+            400: None,
+            401: None,
+            503: None,
+        },
+    )
     def post(self, request):
         serializer = AnalisisCreateSerializer(
             data=request.data, context={"request": request}
@@ -154,7 +277,18 @@ class AnalisisListCreateView(StandardAPIView):
         if not serializer.is_valid():
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
 
-        analisis = serializer.save(fk_usuario=request.user, estado="EN_COLA")
+        analisis = serializer.save(
+            fk_usuario=request.user,
+            modelo_version=settings.MODEL_VERSION,
+            estado="EN_PROCESO",
+        )
+        try:
+            ejecutar_analisis(analisis)
+        except ModeloNoDisponibleError as exc:
+            analisis.estado = "ERROR"
+            analisis.save(update_fields=["estado"])
+            return self.error(str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         return self.response(
             AnalisisSerializer(analisis, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -164,6 +298,12 @@ class AnalisisListCreateView(StandardAPIView):
 class AnalisisDetailView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Análisis"],
+        summary="Consultar el detalle y las partículas de un análisis",
+        operation_id="analisis_detail",
+        responses={200: AnalisisSerializer, 404: None},
+    )
     def get(self, request, pk):
         analisis = get_object_or_404(
             Analisis.objects.select_related("fk_muestra").prefetch_related("particulas"),
@@ -177,6 +317,12 @@ class AnalisisDetailView(StandardAPIView):
 class AnalisisReporteView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Análisis"],
+        summary="Obtener el reporte consolidado",
+        operation_id="analisis_reporte",
+        responses={200: AnalisisReporteSerializer, 404: None},
+    )
     def get(self, request, pk):
         analisis = get_object_or_404(
             Analisis.objects.select_related("fk_muestra"),
@@ -273,6 +419,18 @@ class ResultadosExportarView(StandardAPIView):
         "confianza_n4",
     )
 
+    @extend_schema(
+        tags=["Resultados"],
+        summary="Exportar partículas en formato CSV",
+        parameters=[
+            OpenApiParameter("analisis", int),
+            OpenApiParameter("muestra", str, description="Código exacto de la muestra."),
+            OpenApiParameter("estado", str),
+            OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
+            OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
+        ],
+        responses={(200, "text/csv"): None, 400: None},
+    )
     def get(self, request):
         particulas = (
             Particula.objects.filter(fk_analisis__fk_usuario=request.user)
@@ -354,3 +512,137 @@ class ResultadosExportarView(StandardAPIView):
                     particula.confianza_n4,
                 ]
             )
+
+
+class UsuarioAdminListCreateView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], responses=UsuarioSerializer(many=True))
+    def get(self, request):
+        usuarios = Usuario.objects.select_related("fk_rol").order_by("nombres", "apellidos")
+        return self.paginate(request, UsuarioSerializer(usuarios, many=True).data)
+
+    @extend_schema(tags=["Administración"], request=UsuarioAdminCreateSerializer, responses={201: UsuarioSerializer})
+    def post(self, request):
+        serializer = UsuarioAdminCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        usuario = serializer.save()
+        return self.response(UsuarioSerializer(usuario).data, status=status.HTTP_201_CREATED)
+
+
+class UsuarioAdminDetailView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], request=UsuarioAdminUpdateSerializer, responses=UsuarioSerializer)
+    def patch(self, request, pk):
+        usuario = get_object_or_404(Usuario.objects.select_related("fk_rol"), pk=pk)
+        serializer = UsuarioAdminUpdateSerializer(usuario, data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        datos = serializer.validated_data
+        if usuario.pk == request.user.pk and not datos["activo"]:
+            return self.error("No puedes desactivar tu propia cuenta.", status=status.HTTP_400_BAD_REQUEST)
+        if usuario.fk_rol.nombre == "ADMINISTRADOR" and usuario.activo:
+            pierde_admin = datos["rol"] != "ADMINISTRADOR" or not datos["activo"]
+            otros = Usuario.objects.filter(fk_rol__nombre="ADMINISTRADOR", activo=True).exclude(pk=usuario.pk).exists()
+            if pierde_admin and not otros:
+                return self.error("Debe existir al menos un administrador activo.", status=status.HTTP_400_BAD_REQUEST)
+        return self.response(UsuarioSerializer(serializer.save()).data)
+
+
+class DatasetListCreateView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], responses=DatasetSerializer(many=True))
+    def get(self, request):
+        datasets = Dataset.objects.select_related("fk_usuario").order_by("-fecha_creacion")
+        serializer = DatasetSerializer(datasets, many=True, context={"request": request})
+        return self.paginate(request, serializer.data)
+
+    @extend_schema(tags=["Administración"], request=DatasetSerializer, responses={201: DatasetSerializer})
+    def post(self, request):
+        serializer = DatasetSerializer(data=request.data, context={"request": request})
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        dataset = serializer.save(
+            fk_usuario=request.user,
+            total_imagenes=serializer.context["total_imagenes"],
+        )
+        return self.response(
+            DatasetSerializer(dataset, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class EntrenamientoListCreateView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], responses=EntrenamientoSerializer(many=True))
+    def get(self, request):
+        entrenamientos = Entrenamiento.objects.select_related("fk_dataset")
+        serializer = EntrenamientoSerializer(entrenamientos, many=True, context={"request": request})
+        return self.paginate(request, serializer.data)
+
+    @extend_schema(tags=["Administración"], request=EntrenamientoCreateSerializer, responses={202: EntrenamientoSerializer})
+    def post(self, request):
+        if Entrenamiento.objects.filter(estado__in=("EN_COLA", "ENTRENANDO")).exists():
+            return self.error("Ya existe un entrenamiento en ejecución.", status=status.HTTP_409_CONFLICT)
+        serializer = EntrenamientoCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        dataset = serializer.validated_data["fk_dataset"]
+        entrenamiento = Entrenamiento.objects.create(
+            fk_dataset=dataset,
+            fk_usuario=request.user,
+            version=f"yolo11m-mp-{dataset.version}",
+            epocas_totales=serializer.validated_data["epocas"],
+        )
+        entrenamiento.version = f"yolo11m-mp-{entrenamiento.pk}"
+        entrenamiento.save(update_fields=["version"])
+        iniciar_entrenamiento(entrenamiento)
+        return self.response(
+            EntrenamientoSerializer(entrenamiento, context={"request": request}).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class EntrenamientoDetailView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], responses=EntrenamientoSerializer)
+    def get(self, request, pk):
+        entrenamiento = get_object_or_404(
+            Entrenamiento.objects.select_related("fk_dataset"), pk=pk
+        )
+        return self.response(EntrenamientoSerializer(entrenamiento, context={"request": request}).data)
+
+
+class EntrenamientoActivarView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], request=None, responses=EntrenamientoSerializer)
+    def post(self, request, pk):
+        entrenamiento = get_object_or_404(Entrenamiento, pk=pk)
+        try:
+            activar_entrenamiento(entrenamiento)
+        except ValueError as exc:
+            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
+        return self.response(EntrenamientoSerializer(entrenamiento, context={"request": request}).data)
+
+
+class ModeloActualView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(tags=["Administración"], responses={200: None})
+    def get(self, request):
+        activo = Entrenamiento.objects.filter(activo=True).first()
+        return self.response({
+            "version": settings.MODEL_VERSION,
+            "ruta": str(settings.MODEL_PATH),
+            "imagen_size": settings.MODEL_IMAGE_SIZE,
+            "confianza": settings.MODEL_CONFIDENCE,
+            "um_por_pixel": settings.UM_POR_PIXEL,
+            "entrenamiento_activo": activo.pk if activo else None,
+            "metricas": activo.metricas if activo else {},
+        })

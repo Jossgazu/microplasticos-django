@@ -1,3 +1,1 @@
-from django.contrib import admin
-
-# Register your models here.
+# Los modelos se administran mediante la API protegida del proyecto.

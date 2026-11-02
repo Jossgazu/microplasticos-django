@@ -21,3 +21,8 @@ node_modules/
 *.egg-info/
 dist/
 build/
+code/
+docs/
+frontend/
+media/
+static/

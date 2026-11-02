@@ -2,11 +2,16 @@ services:
   backend:
     container_name: django-backend
     build: .
+    env_file:
+      - .env
     volumes:
-      - .:/app
-      - /app/.venv
+      - backend_media:/app/media
     ports:
       - 8000:8000
+    environment:
+      MODEL_PATH: /app/modelos/best.pt
+      MODEL_DEVICE: cpu
+      CORS_ALLOWED_ORIGINS: https://microplasticos.kimi.page,http://localhost:5173,http://localhost:7100
     depends_on:
       - database
 
@@ -22,3 +27,6 @@ services:
       - 5432:5432
     volumes:
       - .dbdata:/var/lib/postgresql
+
+volumes:
+  backend_media:

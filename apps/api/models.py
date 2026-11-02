@@ -1,7 +1,7 @@
-from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
-from django.core.validators import MinValueValidator, MaxValueValidator
-from decimal import Decimal
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+
 
 # ---------- Managers ----------
 class UsuarioManager(BaseUserManager):
@@ -73,6 +73,8 @@ class Dataset(models.Model):
     nombre = models.CharField(max_length=80)
     version = models.CharField(max_length=20)
     descripcion = models.CharField(max_length=300, null=True, blank=True)
+    archivo = models.FileField(upload_to='datasets/archivos/', max_length=260, null=True, blank=True)
+    total_imagenes = models.PositiveIntegerField(default=0)
     fecha_creacion = models.DateTimeField(auto_now_add=True)   # auto_now_add, NO auto_now
 
     class Meta:
@@ -83,6 +85,34 @@ class Dataset(models.Model):
         return f"{self.nombre} v{self.version}"
 
 
+class Entrenamiento(models.Model):
+    ESTADOS = [('EN_COLA', 'En cola'), ('ENTRENANDO', 'Entrenando'),
+               ('COMPLETADO', 'Completado'), ('ERROR', 'Error')]
+
+    id_entrenamiento = models.AutoField(primary_key=True)
+    fk_dataset = models.ForeignKey(Dataset, on_delete=models.PROTECT, db_column='id_dataset',
+                                   related_name='entrenamientos')
+    fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
+                                   related_name='entrenamientos')
+    version = models.CharField(max_length=30)
+    estado = models.CharField(max_length=15, choices=ESTADOS, default='EN_COLA')
+    epocas_totales = models.PositiveIntegerField()
+    epoca_actual = models.PositiveIntegerField(default=0)
+    metricas = models.JSONField(default=dict, blank=True)
+    ruta_modelo = models.FileField(upload_to='modelos/entrenados/', max_length=260, null=True, blank=True)
+    error = models.TextField(blank=True)
+    activo = models.BooleanField(default=False)
+    fecha_inicio = models.DateTimeField(auto_now_add=True)
+    fecha_fin = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'ENTRENAMIENTO'
+        ordering = ('-fecha_inicio',)
+
+    def __str__(self):
+        return f"{self.version} ({self.estado})"
+
+
 # ---------- 4. IMAGEN ----------
 def ruta_imagen(instance, filename):
     # guarda en: MEDIA_ROOT/datasets/<id_dataset>/<archivo>
@@ -91,7 +121,7 @@ def ruta_imagen(instance, filename):
 
 class Imagen(models.Model):
     N1 = [('PLASTICO', 'Plástico'), ('MINERAL', 'Mineral')]
-    N4 = [('FRAGMENTO', 'Fragmento'), ('ESFERA', 'Esfera'), ('IRREGULAR', 'Irregular')]
+    N4 = [('FIBRA', 'Fibra'), ('FRAGMENTO', 'Fragmento'), ('ESFERA', 'Esfera'), ('IRREGULAR', 'Irregular')]
     FUENTE = [('LABORATORIO', 'Laboratorio'),
               ('DATASET_SECUNDARIO', 'Dataset secundario'),
               ('SINTETICA', 'Sintética')]
