@@ -193,7 +193,7 @@ cython_debug/
 
 docs/
 trabajo/
-modelos/
+# modelos/
 scripts/
 frontend/
 code/
