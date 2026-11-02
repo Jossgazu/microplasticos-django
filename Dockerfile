@@ -20,4 +20,5 @@ COPY . /app
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
+CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && uv run --frozen --no-sync python manage.py collectstatic --noinput && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
+# CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
