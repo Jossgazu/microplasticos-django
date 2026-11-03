@@ -5,10 +5,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-
     expose:
       - "8000"
-
     volumes:
       - backend_media:/app/media
     networks:
@@ -17,19 +15,23 @@ services:
     depends_on:
       database:
         condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.tesismicroplasticos-back-db-yxtkgc-5-web.rule=Host(`tesismicroplasticos-back-db-yxtkgc-3e9bcc-185-218-126-234.sslip.io`)
+      - traefik.http.routers.tesismicroplasticos-back-db-yxtkgc-5-web.entrypoints=web
+      - traefik.http.routers.tesismicroplasticos-back-db-yxtkgc-5-web.service=tesismicroplasticos-back-db-yxtkgc-5-web
+      - traefik.http.services.tesismicroplasticos-back-db-yxtkgc-5-web.loadbalancer.server.port=8000
 
   database:
     image: postgres:16-alpine
     restart: unless-stopped
-
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-
     volumes:
       - postgres_data:/var/lib/postgresql/data
-
     healthcheck:
       test:
         - CMD-SHELL
