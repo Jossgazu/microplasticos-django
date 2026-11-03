@@ -11,7 +11,9 @@ services:
 
     volumes:
       - backend_media:/app/media
-
+    networks:
+      - default
+      - dokploy-network
     depends_on:
       database:
         condition: service_healthy
@@ -39,3 +41,8 @@ services:
 volumes:
   backend_media:
   postgres_data:
+
+networks:
+  dokploy-network:
+    external: true
+    name: dokploy-network
