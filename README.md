@@ -42,6 +42,14 @@ docker compose up --build
 
 El contenedor instala las bibliotecas necesarias para OpenCV y utiliza el checkpoint incluido en `modelos/best.pt`.
 
+En producción, Nginx recibe el tráfico de Traefik, publica `/media/` desde el volumen `backend_media` y proxyfica el resto a Gunicorn. Django no debe servir los archivos subidos con `DEBUG=True`. Después de actualizar esta configuración, reconstruye y levanta los servicios sin eliminar los volúmenes:
+
+```bash
+docker compose up -d --build backend nginx
+```
+
+Mantén `SECRET_KEY` estable entre despliegues: cambiarla invalida todos los JWT emitidos. Un acceso caduca después de 15 minutos y el frontend solicita uno nuevo mediante `/api/v1/auth/token/refresh/`; si el refresco también fue invalidado o expiró, el usuario debe volver a iniciar sesión.
+
 ## Documentación OpenAPI
 
 - Swagger UI: `http://localhost:8000/api/docs/swagger/`
