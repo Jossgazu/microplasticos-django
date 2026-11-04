@@ -42,7 +42,7 @@ docker compose up --build
 
 El contenedor instala las bibliotecas necesarias para OpenCV y utiliza el checkpoint incluido en `modelos/best.pt`.
 
-En producción, Nginx recibe el tráfico de Traefik, publica `/media/` desde el volumen `backend_media` y proxyfica el resto a Gunicorn. Django no debe servir los archivos subidos con `DEBUG=True`. Después de actualizar esta configuración, reconstruye y levanta los servicios sin eliminar los volúmenes:
+En la configuración recomendada, Nginx recibe el tráfico de Traefik, publica `/media/` desde el volumen `backend_media` y proxyfica el resto a Gunicorn. Como respaldo, `core/urls.py` incluye una ruta explícita que permite a Django entregar esos archivos con `DEBUG=False` cuando la plataforma todavía envía `/media/` directamente a Gunicorn; no requiere activar el modo de depuración. Después de actualizar esta configuración, reconstruye y levanta los servicios sin eliminar los volúmenes:
 
 ```bash
 docker compose up -d --build backend nginx

@@ -1,6 +1,7 @@
 import io
 import tempfile
 from datetime import date
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -153,6 +154,28 @@ class MuestraTests(APIBaseTestCase):
         self.assertEqual(respuesta.data["count"], 2)
         codigos = {item["codigo"] for item in respuesta.data["results"]}
         self.assertEqual(codigos, {"MOQ-2026-001", "MOQ-2026-002"})
+
+
+class MediaTests(APIBaseTestCase):
+    def test_publica_archivos_multimedia_con_debug_desactivado(self):
+        from django.conf import settings
+
+        contenido = b"\xff\xd8contenido-jpeg\xff\xd9"
+        media_root = Path(settings.MEDIA_ROOT)
+        media_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=media_root) as directorio:
+            ruta = Path(directorio) / "prueba.jpg"
+            ruta.write_bytes(contenido)
+            ruta_relativa = ruta.relative_to(media_root).as_posix()
+
+            with override_settings(DEBUG=False):
+                respuesta = self.client.get(f"/media/{ruta_relativa}")
+                self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+                self.assertEqual(respuesta["Content-Type"], "image/jpeg")
+                self.assertEqual(
+                    b"".join(respuesta.streaming_content),
+                    contenido,
+                )
 
 
 class AnalisisTests(APIBaseTestCase):
