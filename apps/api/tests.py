@@ -50,6 +50,58 @@ class APIBaseTestCase(APITestCase):
         return respuesta.data["results"]
 
 
+class UsuarioManagerTests(APITestCase):
+    def test_create_user_acepta_el_id_del_rol(self):
+        rol = Rol.objects.create(nombre="INVESTIGADOR")
+        usuario = Usuario.objects.create_user(
+            username="investigador-id",
+            email="investigador-id@example.com",
+            password="ClaveSegura2026!",
+            nombres="Investigador",
+            apellidos="ID",
+            fk_rol=rol.pk,
+        )
+        self.assertEqual(usuario.fk_rol, rol)
+        self.assertFalse(usuario.is_staff)
+        self.assertFalse(usuario.is_superuser)
+
+    def test_create_superuser_asigna_administrador_y_permisos(self):
+        usuario = Usuario.objects.create_superuser(
+            username="root",
+            email="root@example.com",
+            password="ClaveSegura2026!",
+            nombres="Root",
+            apellidos="Admin",
+        )
+        self.assertEqual(usuario.fk_rol.nombre, "ADMINISTRADOR")
+        self.assertTrue(usuario.activo)
+        self.assertTrue(usuario.is_staff)
+        self.assertTrue(usuario.is_superuser)
+        self.assertTrue(usuario.has_perm("auth.add_user"))
+        self.assertNotIn("fk_rol", Usuario.REQUIRED_FIELDS)
+
+    def test_comando_createsuperuser_no_requiere_rol(self):
+        from django.core.management import call_command
+
+        with patch.dict(
+            "os.environ",
+            {"DJANGO_SUPERUSER_PASSWORD": "ClaveSegura2026!"},
+        ):
+            call_command(
+                "createsuperuser",
+                interactive=False,
+                username="root-comando",
+                email="root-comando@example.com",
+                nombres="Root",
+                apellidos="Comando",
+                verbosity=0,
+            )
+        usuario = Usuario.objects.get(username="root-comando")
+        self.assertEqual(usuario.fk_rol.nombre, "ADMINISTRADOR")
+        self.assertTrue(usuario.is_staff)
+        self.assertTrue(usuario.is_superuser)
+
+
 class AutenticacionTests(APIBaseTestCase):
     def test_registro_devuelve_usuario_y_tokens(self):
         respuesta = self.client.post(

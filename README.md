@@ -50,6 +50,17 @@ docker compose up -d --build backend nginx
 
 Mantén `SECRET_KEY` estable entre despliegues: cambiarla invalida todos los JWT emitidos. Un acceso caduca después de 15 minutos y el frontend solicita uno nuevo mediante `/api/v1/auth/token/refresh/`; si el refresco también fue invalidado o expiró, el usuario debe volver a iniciar sesión.
 
+### Crear un superusuario
+
+Aplica las migraciones y ejecuta:
+
+```bash
+uv run python manage.py migrate
+uv run python manage.py createsuperuser
+```
+
+El comando solicita usuario, correo, nombres, apellidos y contraseña. Asigna automáticamente el rol `ADMINISTRADOR` y los permisos `is_staff` e `is_superuser`; no debes introducir un ID de rol. Los usuarios creados mediante registro o la API administrativa no reciben permisos de superusuario por defecto.
+
 ## Documentación OpenAPI
 
 - Swagger UI: `http://localhost:8000/api/docs/swagger/`

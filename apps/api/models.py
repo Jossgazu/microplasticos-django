@@ -1,13 +1,37 @@
-from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
+from django.contrib.auth.models import (
+    AbstractBaseUser,
+    BaseUserManager,
+    PermissionsMixin,
+)
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
 # ---------- Managers ----------
 class UsuarioManager(BaseUserManager):
+    def _resolver_rol(self, valor):
+        if isinstance(valor, Rol):
+            return valor
+        if valor is None:
+            return Rol.objects.get_or_create(nombre="INVESTIGADOR")[0]
+        if isinstance(valor, int):
+            return Rol.objects.get(pk=valor)
+        if isinstance(valor, str):
+            valor = valor.strip()
+            if valor.isdigit():
+                return Rol.objects.get(pk=int(valor))
+            return Rol.objects.get_or_create(nombre=valor.upper())[0]
+        raise TypeError("fk_rol debe ser una instancia de Rol, un ID o un nombre.")
+
     def create_user(self, username, email, password=None, **extra_fields):
         if not username:
             raise ValueError('El username es obligatorio')
+        if not email:
+            raise ValueError('El email es obligatorio')
+        rol = extra_fields.pop("fk_rol", None)
+        if rol is None:
+            rol = extra_fields.pop("fk_rol_id", None)
+        extra_fields["fk_rol"] = self._resolver_rol(rol)
         email = self.normalize_email(email)
         user = self.model(username=username, email=email, **extra_fields)
         user.set_password(password)   # hashea aquí (AbstractBaseUser)
@@ -16,6 +40,16 @@ class UsuarioManager(BaseUserManager):
 
     def create_superuser(self, username, email, password=None, **extra_fields):
         extra_fields.setdefault('activo', True)
+        extra_fields.setdefault('is_staff', True)
+        extra_fields.setdefault('is_superuser', True)
+        extra_fields['fk_rol'] = Rol.objects.get_or_create(
+            nombre="ADMINISTRADOR",
+            defaults={"descripcion": "Administra usuarios, datasets y modelos."},
+        )[0]
+        if extra_fields["is_staff"] is not True:
+            raise ValueError("El superusuario debe tener is_staff=True.")
+        if extra_fields["is_superuser"] is not True:
+            raise ValueError("El superusuario debe tener is_superuser=True.")
         return self.create_user(username, email, password, **extra_fields)
 
 
@@ -33,7 +67,7 @@ class Rol(models.Model):
 
 
 # ---------- 2. USUARIO ----------
-class Usuario(AbstractBaseUser):
+class Usuario(AbstractBaseUser, PermissionsMixin):
     # AbstractBaseUser ya trae: set_password(), check_password() y last_login.
     # Con db_column mapeamos los nombres exactos del diccionario de datos.
 
@@ -46,13 +80,14 @@ class Usuario(AbstractBaseUser):
     nombres = models.CharField(max_length=80)
     apellidos = models.CharField(max_length=80)
     activo = models.BooleanField(default=True)
+    is_staff = models.BooleanField(default=False)
     fecha_registro = models.DateTimeField(auto_now_add=True)
     last_login = models.DateTimeField(db_column='ultimo_acceso', null=True, blank=True)
 
     objects = UsuarioManager()
 
     USERNAME_FIELD = 'username'
-    REQUIRED_FIELDS = ['email', 'nombres', 'apellidos', 'fk_rol']
+    REQUIRED_FIELDS = ['email', 'nombres', 'apellidos']
 
     class Meta:
         db_table = 'USUARIO'
