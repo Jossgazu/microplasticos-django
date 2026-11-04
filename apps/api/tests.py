@@ -102,6 +102,38 @@ class UsuarioManagerTests(APITestCase):
         self.assertTrue(usuario.is_superuser)
 
 
+class AdministradorDjangoTests(APITestCase):
+    def test_superusuario_puede_ver_todas_las_tablas(self):
+        from .models import Dataset, Entrenamiento, Imagen
+
+        usuario = Usuario.objects.create_superuser(
+            username="admin-tablas",
+            email="admin-tablas@example.com",
+            password="ClaveSegura2026!",
+            nombres="Admin",
+            apellidos="Tablas",
+        )
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get("/admin/").status_code, status.HTTP_200_OK)
+
+        modelos = (
+            Rol,
+            Usuario,
+            Dataset,
+            Entrenamiento,
+            Imagen,
+            Muestra,
+            Analisis,
+            Particula,
+        )
+        for modelo in modelos:
+            with self.subTest(modelo=modelo.__name__):
+                respuesta = self.client.get(
+                    f"/admin/api/{modelo._meta.model_name}/"
+                )
+                self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+
+
 class AutenticacionTests(APIBaseTestCase):
     def test_registro_devuelve_usuario_y_tokens(self):
         respuesta = self.client.post(
