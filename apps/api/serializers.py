@@ -174,6 +174,7 @@ class ParticulaSerializer(serializers.ModelSerializer):
             "confianza_n3",
             "clase_n4",
             "confianza_n4",
+            "bbox_xyxy",
         )
         read_only_fields = fields
 

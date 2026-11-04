@@ -424,6 +424,7 @@ class ResultadosExportarView(StandardAPIView):
         summary="Exportar partículas en formato CSV",
         parameters=[
             OpenApiParameter("analisis", int),
+            OpenApiParameter("analisis_ids", str, description="IDs de análisis separados por coma."),
             OpenApiParameter("muestra", str, description="Código exacto de la muestra."),
             OpenApiParameter("estado", str),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
@@ -441,6 +442,13 @@ class ResultadosExportarView(StandardAPIView):
         analisis_id = request.query_params.get("analisis")
         if analisis_id:
             particulas = particulas.filter(fk_analisis_id=analisis_id)
+
+        analisis_ids = request.query_params.get("analisis_ids")
+        if analisis_ids:
+            partes = [parte.strip() for parte in analisis_ids.split(",")]
+            if not partes or any(not parte.isdecimal() for parte in partes):
+                return self.error("analisis_ids debe contener IDs numéricos separados por coma.", status=status.HTTP_400_BAD_REQUEST)
+            particulas = particulas.filter(fk_analisis_id__in=[int(parte) for parte in partes])
 
         muestra_codigo = request.query_params.get("muestra")
         if muestra_codigo:

@@ -243,6 +243,7 @@ class AnalisisTests(APIBaseTestCase):
                     "confianza": 0.91,
                     "color": "AZUL",
                     "clase": "fibra",
+                    "bbox_xyxy": [10, 20, 50, 70],
                 }
             ],
             "imagen_anotada": imagen_prueba().read(),
@@ -265,7 +266,10 @@ class AnalisisTests(APIBaseTestCase):
                 self.assertEqual(analisis.estado, "COMPLETADO")
                 self.assertEqual(analisis.particulas.count(), 1)
                 particula = analisis.particulas.get()
-                self.assertEqual(particula.clase_n1, "PLASTICO")
+                self.assertEqual(particula.clase_n1, "NO_DETERMINADO")
+                self.assertIsNone(particula.confianza_n1)
+                self.assertIsNone(particula.confianza_n3)
+                self.assertEqual(particula.bbox_xyxy, [10, 20, 50, 70])
                 self.assertEqual(particula.clase_n4, "FIBRA")
                 self.assertIsNone(particula.clase_n2)
                 self.assertTrue(analisis.ruta_imagen_segmentada)

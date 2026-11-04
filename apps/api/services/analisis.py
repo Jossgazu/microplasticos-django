@@ -25,14 +25,15 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
             perimetro_um=Decimal(str(detector["perimetro_um"])),
             circularidad=Decimal(str(detector["circularidad"])),
             convexidad=Decimal(str(detector["convexidad"])),
-            clase_n1="PLASTICO",
-            confianza_n1=Decimal(str(detector["confianza"])),
+            clase_n1="NO_DETERMINADO",
+            confianza_n1=None,
             clase_n2=None,
             confianza_n2=None,
             clase_n3=detector["color"],
-            confianza_n3=Decimal("1.0"),
+            confianza_n3=None,
             clase_n4=detector["clase"].upper(),
             confianza_n4=Decimal(str(detector["confianza"])),
+            bbox_xyxy=detector["bbox_xyxy"],
         )
         for detector in resultado["detecciones"]
     ]

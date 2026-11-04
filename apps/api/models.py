@@ -245,17 +245,18 @@ class Particula(models.Model):
     convexidad = models.DecimalField(max_digits=5, decimal_places=4,
                                      validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n1 = models.CharField(max_length=20)
-    confianza_n1 = models.DecimalField(max_digits=5, decimal_places=4,
+    confianza_n1 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
                                        validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n2 = models.CharField(max_length=20, null=True, blank=True)      # NULL si es mineral
     confianza_n2 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
                                        validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n3 = models.CharField(max_length=20)
-    confianza_n3 = models.DecimalField(max_digits=5, decimal_places=4,
-                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
+    confianza_n3 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
+                                      validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n4 = models.CharField(max_length=20)
     confianza_n4 = models.DecimalField(max_digits=5, decimal_places=4,
                                        validators=[MinValueValidator(0), MaxValueValidator(1)])
+    bbox_xyxy = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = 'PARTICULA'

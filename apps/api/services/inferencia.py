@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import colorsys
 import threading
 from pathlib import Path
 from typing import Any
@@ -93,17 +94,19 @@ class ServicioYOLO:
             if minimo > 195:
                 return "BLANCO", rgb
             return "GRIS", rgb
-        if rojo == maximo and verde >= azul * 0.8:
-            return "AMARILLO", rgb
-        if rojo == maximo and azul >= verde * 0.8:
-            return "MAGENTA", rgb
-        if verde == maximo and azul >= rojo * 0.8:
-            return "CIAN", rgb
-        if rojo == maximo:
+        hue, _, _ = colorsys.rgb_to_hsv(rojo / 255, verde / 255, azul / 255)
+        angulo = hue * 360
+        if angulo < 15 or angulo >= 345:
             return "ROJO", rgb
-        if verde == maximo:
+        if angulo < 70:
+            return "AMARILLO", rgb
+        if angulo < 165:
             return "VERDE", rgb
-        return "AZUL", rgb
+        if angulo < 195:
+            return "CIAN", rgb
+        if angulo < 260:
+            return "AZUL", rgb
+        return "MAGENTA", rgb
 
     def analizar(self, ruta_imagen: str | Path) -> dict[str, Any]:
         modelo = self._cargar()
