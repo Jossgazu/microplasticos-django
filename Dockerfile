@@ -5,20 +5,37 @@ RUN apt-get update \
         openssh-client \
         libgl1 \
         libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system django \
+    && useradd --system --gid django --create-home --home-dir /home/django django
 
 ENV PYTHONUNBUFFERED=1 \
-    UV_PYTHON=/usr/local/bin/python3
+    UV_PYTHON=/usr/local/bin/python3 \
+    UV_LINK_MODE=copy
 
 WORKDIR /app
 
-COPY uv.lock pyproject.toml ./
+# Solo se copian los manifiestos necesarios para instalar dependencias.
+COPY uv.lock pyproject.toml README.md ./
 
-RUN uv sync --frozen
+# --no-build impide ejecutar scripts de construccion de distribuciones fuente.
+# --no-install-project evita construir el proyecto local durante este paso.
+RUN uv sync --frozen --no-build --no-install-project \
+    && rm -rf /root/.cache/uv
 
-COPY . /app
+# Lista explicita de rutas de ejecucion: no copiar .env, .git, datos o notas.
+COPY --chown=django:django apps/ ./apps/
+COPY --chown=django:django core/ ./core/
+COPY --chown=django:django manage.py ./manage.py
+COPY --chown=django:django modelos/best.pt ./modelos/best.pt
+
+# En volúmenes nuevos Docker conserva estos permisos. Los volúmenes ya creados
+# como root requieren una migración puntual de propietario en el servidor.
+RUN mkdir -p /app/media /app/staticfiles \
+    && chown -R django:django /app/media /app/staticfiles
+
+USER django
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && uv run --frozen --no-sync python manage.py collectstatic --noinput && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
-# CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
+CMD ["sh", "-c", "/app/.venv/bin/python manage.py migrate && /app/.venv/bin/python manage.py collectstatic --noinput && exec /app/.venv/bin/gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
