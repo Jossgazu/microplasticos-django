@@ -58,12 +58,13 @@ INSTALLED_APPS = DJANGO_APPS + PROJECT_APPS + THIRD_PARTY_APPS
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Procesar los preflight OPTIONS antes de middlewares que puedan responder.
+    'corsheaders.middleware.CorsMiddleware',
 
     'whitenoise.middleware.WhiteNoiseMiddleware',
 
     'django.contrib.sessions.middleware.SessionMiddleware',
 
-    "corsheaders.middleware.CorsMiddleware",
 
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -182,10 +183,15 @@ SPECTACULAR_SETTINGS = {
 
 AUTH_USER_MODEL = 'api.Usuario'
 
-CORS_ALLOWED_ORIGINS = env.list(
-    'CORS_ALLOWED_ORIGINS',
-    default=['https://microplasticos.kimi.page', 'http://localhost:5173', 'http://localhost:7100'],
-)
+# Netlify debe estar permitido aunque Dokploy defina CORS_ALLOWED_ORIGINS
+# en un .env antiguo. No habilitar todos los orígenes indiscriminadamente.
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
+    'https://microplasticosveee.netlify.app',
+    'http://localhost:5173',
+    'http://localhost:7100',
+    *env.list('CORS_ALLOWED_ORIGINS', default=[]),
+]))
+CORS_URLS_REGEX = r'^/api/'
 
 MODEL_PATH = Path(env('MODEL_PATH', default=str(BASE_DIR / 'modelos' / 'best.pt')))
 MODEL_VERSION = env('MODEL_VERSION', default='yolo11m-mp-v1')

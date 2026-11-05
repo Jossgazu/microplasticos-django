@@ -7,6 +7,15 @@ services:
       - .env
     expose:
       - "8000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c 'import urllib.request; req = urllib.request.Request("http://127.0.0.1:8000/healthz/", headers={"Host": "microplasticos.duckdns.org"}); urllib.request.urlopen(req, timeout=5).close()'
+      interval: 10s
+      timeout: 8s
+      start_period: 90s
+      retries: 6
     volumes:
       - backend_media:/app/media
     networks:
@@ -26,7 +35,8 @@ services:
       - default
       - dokploy-network
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     labels:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network

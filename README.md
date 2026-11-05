@@ -50,6 +50,59 @@ docker compose up -d --build backend nginx
 
 Mantén `SECRET_KEY` estable entre despliegues: cambiarla invalida todos los JWT emitidos. Un acceso caduca después de 15 minutos y el frontend solicita uno nuevo mediante `/api/v1/auth/token/refresh/`; si el refresco también fue invalidado o expiró, el usuario debe volver a iniciar sesión.
 
+### Diagnosticar 502 / CORS entre Netlify y Dokploy
+
+La web de Netlify usa `https://microplasticosveee.netlify.app` y consume
+`https://microplasticos.duckdns.org/api/v1/`. Ese origen está autorizado por
+Django en `CORS_ALLOWED_ORIGINS`. La ruta `GET /healthz/` devuelve HTTP 200
+cuando Gunicorn y PostgreSQL están disponibles, o HTTP 503 si falla la base de
+datos. No requiere autenticación.
+
+Si el navegador muestra simultáneamente **502 Bad Gateway** y un error CORS,
+primero se debe reparar la comunicación Nginx → Django: un 502 generado por
+Nginx no contiene las cabeceras CORS de Django.
+
+En el directorio del despliegue del VPS:
+
+```bash
+docker compose ps
+docker compose logs --tail=100 backend database nginx
+docker compose exec nginx wget --header='Host: microplasticos.duckdns.org' -S -O /dev/null http://backend:8000/healthz/
+docker compose exec backend python3 -c 'import urllib.request; print(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/healthz/", headers={"Host":"microplasticos.duckdns.org"}), timeout=5).status)'
+```
+
+Comprueba las variables en Dokploy **sin compartir secretos**:
+
+- `ALLOWED_HOSTS` debe contener `microplasticos.duckdns.org`.
+- `DATABASE_HOST` debe ser `database` (nombre del servicio interno de Compose).
+- `POSTGRES_DB`, `POSTGRES_USER` y `POSTGRES_PASSWORD` deben coincidir con
+  `DATABASE_NAME`, `DATABASE_USER` y `DATABASE_PASSWORD`. Si PostgreSQL ya tiene
+  un volumen inicializado, cambiar `POSTGRES_PASSWORD` no modifica por sí solo
+  la contraseña de la cuenta existente.
+- Si la contraseña contiene `$`, protégela de la interpolación de Compose (en
+  un archivo `.env`, una comilla simple alrededor de todo el valor permite
+  escribirla literalmente). No uses `docker compose config` sin `--quiet` al
+  diagnosticar con secretos reales.
+
+Después de corregir las variables, **reconstruye** los servicios sin eliminar
+los volúmenes (`backend_media`, `postgres_data`):
+
+```bash
+docker compose up -d --build backend nginx
+docker compose ps
+curl -i https://microplasticos.duckdns.org/healthz/
+curl -i -X OPTIONS 'https://microplasticos.duckdns.org/api/v1/auth/token/' \
+  -H 'Origin: https://microplasticosveee.netlify.app' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+```
+
+La petición OPTIONS debe responder HTTP 200 e incluir
+`Access-Control-Allow-Origin: https://microplasticosveee.netlify.app`.
+Si persiste el 502, las líneas finales de los logs de `backend` y `nginx`
+indicarán si es un problema de conexión, DNS interno, migraciones o inicio de
+Gunicorn. No se soluciona añadiendo cabeceras CORS a una página 502.
+
 ### Crear un superusuario
 
 Aplica las migraciones y ejecuta:
