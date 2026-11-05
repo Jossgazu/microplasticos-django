@@ -23,11 +23,15 @@ COPY uv.lock pyproject.toml README.md ./
 RUN uv sync --frozen --no-build --no-install-project \
     && rm -rf /root/.cache/uv
 
-# Lista explicita de rutas de ejecucion: no copiar .env, .git, datos o notas.
-COPY --chown=django:django apps/ ./apps/
-COPY --chown=django:django core/ ./core/
-COPY --chown=django:django manage.py ./manage.py
-COPY --chown=django:django modelos/best.pt ./modelos/best.pt
+# El codigo y el modelo son de solo lectura para el usuario django.
+# S6504: el propietario root impide que el proceso de la API los modifique.
+COPY --chown=root:root apps/ ./apps/
+COPY --chown=root:root core/ ./core/
+COPY --chown=root:root --chmod=644 manage.py ./manage.py
+COPY --chown=root:root --chmod=644 modelos/best.pt ./modelos/best.pt
+RUN chmod -R go-w /app/apps /app/core \
+    && chmod 755 /app/apps /app/core \
+    && chmod 644 /app/manage.py /app/modelos/best.pt
 
 # En volúmenes nuevos Docker conserva estos permisos. Los volúmenes ya creados
 # como root requieren una migración puntual de propietario en el servidor.
