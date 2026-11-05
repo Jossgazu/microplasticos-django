@@ -427,17 +427,17 @@ class DatasetSerializer(serializers.ModelSerializer):
 
 
 class EntrenamientoSerializer(serializers.ModelSerializer):
-    dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True)
-    dataset_nombre = serializers.CharField(source="fk_dataset.nombre", read_only=True)
-    dataset_version = serializers.CharField(source="fk_dataset.version", read_only=True)
-    dataset_imagenes = serializers.IntegerField(source="fk_dataset.total_imagenes", read_only=True)
+    dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True, allow_null=True)
+    dataset_nombre = serializers.CharField(source="fk_dataset.nombre", read_only=True, allow_null=True)
+    dataset_version = serializers.CharField(source="fk_dataset.version", read_only=True, allow_null=True)
+    dataset_imagenes = serializers.IntegerField(source="fk_dataset.total_imagenes", read_only=True, allow_null=True)
     modelo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Entrenamiento
         fields = (
             "id_entrenamiento", "dataset", "dataset_nombre", "dataset_version",
-            "dataset_imagenes", "version", "estado", "epocas_totales",
+            "dataset_imagenes", "version", "origen", "estado", "epocas_totales",
             "epoca_actual", "metricas", "modelo_url", "error", "activo",
             "fecha_inicio", "fecha_fin",
         )
@@ -459,3 +459,24 @@ class EntrenamientoCreateSerializer(serializers.Serializer):
         if not dataset.archivo:
             raise serializers.ValidationError("El dataset no tiene un archivo ZIP asociado.")
         return dataset
+
+
+class ModeloImportarSerializer(serializers.Serializer):
+    version = serializers.CharField(max_length=30)
+    archivo = serializers.FileField()
+
+    def validate_version(self, version):
+        version = version.strip()
+        if not version or any(not (car.isalnum() or car in "-_.") for car in version):
+            raise serializers.ValidationError("Usa una versión con letras, números, guiones o puntos.")
+        if Entrenamiento.objects.filter(version__iexact=version).exists():
+            raise serializers.ValidationError("Ya existe un modelo con esa versión.")
+        return version
+
+    def validate_archivo(self, archivo):
+        from .services.entrenamiento import validar_checkpoint
+        try:
+            validar_checkpoint(archivo)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return archivo

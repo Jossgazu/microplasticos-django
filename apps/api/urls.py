@@ -10,6 +10,7 @@ from .views import (
     EntrenamientoDetailView,
     EntrenamientoListCreateView,
     ModeloActualView,
+    ModeloImportarView,
     MuestraListCreateView,
     PerfilView,
     RegistroView,
@@ -48,4 +49,5 @@ urlpatterns = [
     path("admin/entrenamientos/<int:pk>/", EntrenamientoDetailView.as_view(), name="admin-entrenamiento-detail"),
     path("admin/entrenamientos/<int:pk>/activar/", EntrenamientoActivarView.as_view(), name="admin-entrenamiento-activar"),
     path("admin/modelo/", ModeloActualView.as_view(), name="admin-modelo"),
+    path("admin/modelos/importar/", ModeloImportarView.as_view(), name="admin-modelos-importar"),
 ]

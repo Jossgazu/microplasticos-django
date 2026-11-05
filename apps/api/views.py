@@ -1,5 +1,6 @@
 import csv
 import json
+from django.utils import timezone
 
 from django.conf import settings
 from django.db.models import Avg, Count, Max, Sum
@@ -25,6 +26,7 @@ from .serializers import (
     DatasetSerializer,
     EntrenamientoCreateSerializer,
     EntrenamientoSerializer,
+    ModeloImportarSerializer,
     MuestraSerializer,
     RegistroSerializer,
     TokenObtainPairSerializer,
@@ -639,6 +641,36 @@ class EntrenamientoActivarView(StandardAPIView):
         return self.response(EntrenamientoSerializer(entrenamiento, context={"request": request}).data)
 
 
+class ModeloImportarView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(
+        tags=["Administración"],
+        summary="Subir un checkpoint YOLO .pt sin activarlo",
+        request=ModeloImportarSerializer,
+        responses={201: EntrenamientoSerializer, 400: None, 403: None},
+    )
+    def post(self, request):
+        serializer = ModeloImportarSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        entrenamiento = Entrenamiento.objects.create(
+            fk_usuario=request.user,
+            fk_dataset=None,
+            origen="IMPORTADO",
+            version=serializer.validated_data["version"],
+            estado="COMPLETADO",
+            epocas_totales=0,
+            epoca_actual=0,
+            ruta_modelo=serializer.validated_data["archivo"],
+            fecha_fin=timezone.now(),
+        )
+        return self.response(
+            EntrenamientoSerializer(entrenamiento, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class ModeloActualView(StandardAPIView):
     permission_classes = [EsAdministrador]
 
@@ -646,11 +678,12 @@ class ModeloActualView(StandardAPIView):
     def get(self, request):
         activo = Entrenamiento.objects.filter(activo=True).first()
         return self.response({
-            "version": settings.MODEL_VERSION,
-            "ruta": str(settings.MODEL_PATH),
+            "version": activo.version if activo else settings.MODEL_VERSION,
+            "ruta": activo.ruta_modelo.name if activo else str(settings.MODEL_PATH),
             "imagen_size": settings.MODEL_IMAGE_SIZE,
             "confianza": settings.MODEL_CONFIDENCE,
             "um_por_pixel": settings.UM_POR_PIXEL,
             "entrenamiento_activo": activo.pk if activo else None,
             "metricas": activo.metricas if activo else {},
+            "origen": activo.origen if activo else "PREDETERMINADO",
         })

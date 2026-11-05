@@ -25,6 +25,8 @@ class ServicioYOLO:
     def __init__(self) -> None:
         self._modelo = None
         self._huella: str | None = None
+        self._firma_checkpoint: str | None = None
+        self._version: str | None = None
         self._carga_lock = threading.Lock()
         self._inferencia_lock = threading.Lock()
 
@@ -35,15 +37,23 @@ class ServicioYOLO:
                 digest.update(bloque)
         return digest.hexdigest()
 
+    @staticmethod
+    def _checkpoint_activo():
+        from ..models import Entrenamiento
+
+        activo = Entrenamiento.objects.filter(activo=True).order_by("-fecha_inicio").first()
+        if activo and activo.ruta_modelo:
+            return Path(activo.ruta_modelo.path), activo.version, f"activado:{activo.pk}", ""
+        return Path(settings.MODEL_PATH), settings.MODEL_VERSION, "predeterminado", settings.MODEL_SHA256.strip().lower()
+
     def _cargar(self):
-        if self._modelo is not None:
+        ruta, version, firma, huella_esperada = self._checkpoint_activo()
+        if self._modelo is not None and self._firma_checkpoint == firma:
             return self._modelo
 
         with self._carga_lock:
-            if self._modelo is not None:
+            if self._modelo is not None and self._firma_checkpoint == firma:
                 return self._modelo
-
-            ruta = Path(settings.MODEL_PATH)
             if not ruta.is_absolute():
                 ruta = Path(settings.BASE_DIR) / ruta
             if not ruta.is_file():
@@ -52,7 +62,6 @@ class ServicioYOLO:
                 )
 
             self._huella = self._calcular_huella(ruta)
-            huella_esperada = settings.MODEL_SHA256.strip().lower()
             if huella_esperada and self._huella != huella_esperada:
                 raise ModeloNoDisponibleError(
                     "La huella SHA-256 del modelo no coincide con la configurada."
@@ -61,11 +70,14 @@ class ServicioYOLO:
             try:
                 from ultralytics import YOLO
 
-                self._modelo = YOLO(str(ruta))
+                modelo = YOLO(str(ruta))
             except Exception as exc:
                 raise ModeloNoDisponibleError(
                     "No fue posible cargar el modelo YOLO configurado."
                 ) from exc
+            self._modelo = modelo
+            self._firma_checkpoint = firma
+            self._version = version
 
         return self._modelo
 
@@ -75,6 +87,8 @@ class ServicioYOLO:
             with self._carga_lock:
                 self._modelo = None
                 self._huella = None
+                self._firma_checkpoint = None
+                self._version = None
 
     @staticmethod
     def _color_dominante(imagen: Image.Image, caja: list[float]) -> tuple[str, list[int]]:
@@ -191,7 +205,7 @@ class ServicioYOLO:
             "detecciones": detecciones,
             "resumen": resumen,
             "imagen_anotada": imagen_anotada.getvalue(),
-            "modelo_version": settings.MODEL_VERSION,
+            "modelo_version": self._version or settings.MODEL_VERSION,
             "modelo_sha256": self._huella,
         }
 

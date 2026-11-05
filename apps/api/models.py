@@ -123,15 +123,17 @@ class Dataset(models.Model):
 class Entrenamiento(models.Model):
     ESTADOS = [('EN_COLA', 'En cola'), ('ENTRENANDO', 'Entrenando'),
                ('COMPLETADO', 'Completado'), ('ERROR', 'Error')]
+    ORIGENES = [('ENTRENADO', 'Entrenado en la plataforma'), ('IMPORTADO', 'Archivo importado')]
 
     id_entrenamiento = models.AutoField(primary_key=True)
     fk_dataset = models.ForeignKey(Dataset, on_delete=models.PROTECT, db_column='id_dataset',
-                                   related_name='entrenamientos')
+                                   related_name='entrenamientos', null=True, blank=True)
     fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
                                    related_name='entrenamientos')
     version = models.CharField(max_length=30)
     estado = models.CharField(max_length=15, choices=ESTADOS, default='EN_COLA')
-    epocas_totales = models.PositiveIntegerField()
+    origen = models.CharField(max_length=12, choices=ORIGENES, default='ENTRENADO')
+    epocas_totales = models.PositiveIntegerField(default=0)
     epoca_actual = models.PositiveIntegerField(default=0)
     metricas = models.JSONField(default=dict, blank=True)
     ruta_modelo = models.FileField(upload_to='modelos/entrenados/', max_length=260, null=True, blank=True)

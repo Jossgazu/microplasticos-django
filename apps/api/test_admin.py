@@ -1,8 +1,10 @@
 import io
+import tempfile
 import zipfile
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
@@ -17,6 +19,13 @@ def dataset_zip():
         archivo.writestr("labels/train/ejemplo.txt", "0 0.5 0.5 0.2 0.2\n")
     contenido.seek(0)
     return SimpleUploadedFile("dataset.zip", contenido.read(), content_type="application/zip")
+
+
+def checkpoint_zip(nombre="best.pt"):
+    contenido = io.BytesIO()
+    with zipfile.ZipFile(contenido, "w") as archivo:
+        archivo.writestr("best/data.pkl", b"checkpoint-test")
+    return SimpleUploadedFile(nombre, contenido.getvalue(), content_type="application/octet-stream")
 
 
 class AdministracionTests(APITestCase):
@@ -57,6 +66,14 @@ class AdministracionTests(APITestCase):
         self.autenticar(self.investigador, "ClaveSegura2026!")
         self.assertEqual(self.client.get("/api/v1/admin/usuarios/").status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.client.get("/api/v1/admin/modelo/").status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/admin/modelos/importar/",
+                {"version": "v2", "archivo": checkpoint_zip()},
+                format="multipart",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
 
     def test_admin_crea_y_actualiza_usuario(self):
         self.autenticar_admin()
@@ -126,3 +143,50 @@ class AdministracionTests(APITestCase):
         self.assertEqual(respuesta.data["results"]["estado"], "EN_COLA")
         self.assertEqual(Entrenamiento.objects.get().epocas_totales, 2)
         iniciar.assert_called_once()
+
+    def test_importa_version_pt_y_la_activa_sin_perder_la_seleccion(self):
+        self.autenticar_admin()
+        with tempfile.TemporaryDirectory() as temp, override_settings(MEDIA_ROOT=temp):
+            respuesta = self.client.post(
+                "/api/v1/admin/modelos/importar/",
+                {"version": "yolo11-mp-v2", "archivo": checkpoint_zip()},
+                format="multipart",
+            )
+            self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED, respuesta.data)
+            resultado = respuesta.data["results"]
+            self.assertEqual(resultado["origen"], "IMPORTADO")
+            self.assertIsNone(resultado["dataset"])
+            self.assertFalse(resultado["activo"])
+            modelo = Entrenamiento.objects.get(pk=resultado["id_entrenamiento"])
+            self.assertTrue(modelo.ruta_modelo.storage.exists(modelo.ruta_modelo.name))
+
+            with patch("apps.api.services.entrenamiento.comprobar_modelo") as comprobar:
+                activacion = self.client.post(
+                    f"/api/v1/admin/entrenamientos/{modelo.pk}/activar/"
+                )
+                self.assertEqual(activacion.status_code, status.HTTP_200_OK, activacion.data)
+                comprobar.assert_called_once()
+
+            self.assertTrue(Entrenamiento.objects.get(pk=modelo.pk).activo)
+            actual = self.client.get("/api/v1/admin/modelo/")
+            self.assertEqual(actual.data["results"]["version"], "yolo11-mp-v2")
+            self.assertEqual(actual.data["results"]["origen"], "IMPORTADO")
+
+            from .services.inferencia import ServicioYOLO
+            ruta, version, firma, _ = ServicioYOLO._checkpoint_activo()
+            self.assertEqual(version, "yolo11-mp-v2")
+            self.assertEqual(firma, f"activado:{modelo.pk}")
+            self.assertEqual(str(ruta), modelo.ruta_modelo.path)
+
+    def test_rechaza_pesos_falsos_version_duplicada_y_extension_incorrecta(self):
+        self.autenticar_admin()
+        with tempfile.TemporaryDirectory() as temp, override_settings(MEDIA_ROOT=temp):
+            base = "/api/v1/admin/modelos/importar/"
+            falso = SimpleUploadedFile("best.pt", b"no-pytorch", content_type="application/octet-stream")
+            self.assertEqual(self.client.post(base, {"version": "v2", "archivo": falso}, format="multipart").status_code, 400)
+            self.assertEqual(self.client.post(base, {"version": "v2", "archivo": checkpoint_zip("best.zip")}, format="multipart").status_code, 400)
+            creado = self.client.post(base, {"version": "v2", "archivo": checkpoint_zip()}, format="multipart")
+            self.assertEqual(creado.status_code, 201, creado.data)
+            duplicado = self.client.post(base, {"version": "v2", "archivo": checkpoint_zip()}, format="multipart")
+            self.assertEqual(duplicado.status_code, 400)
+            self.assertEqual(Entrenamiento.objects.count(), 1)
