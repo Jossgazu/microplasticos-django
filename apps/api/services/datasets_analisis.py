@@ -10,9 +10,12 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Case, CharField, Count, F, Max, OuterRef, Q, Subquery, Value, When
+from django.shortcuts import get_object_or_404
 
-from ..models import Analisis, Muestra, Particula
+from ..models import Analisis, Dataset, Entrenamiento, Imagen, Muestra, Particula
+from .historial import invalidar_historial
 
 logger = logging.getLogger(__name__)
 
@@ -220,3 +223,89 @@ def imagenes_dataset(muestra, request):
         }
         for imagen in analisis
     ]
+
+
+class DatasetAnalisisEnProcesoError(ValueError):
+    """No se puede eliminar un lote con tareas Celery pendientes o ejecutándose."""
+
+
+def _archivo_aun_referenciado(nombre):
+    """Protege también ficheros compartidos con otros análisis o catálogos.
+
+    Todos estos FileField usan el almacenamiento de medios por defecto. Una
+    referencia a la misma ruta en cualquier tabla hace conservadora la limpieza.
+    """
+    return (
+        Analisis.objects.filter(
+            Q(ruta_imagen_original=nombre) | Q(ruta_imagen_segmentada=nombre)
+        ).exists()
+        or Imagen.objects.filter(ruta_archivo=nombre).exists()
+        or Dataset.objects.filter(archivo=nombre).exists()
+        or Entrenamiento.objects.filter(ruta_modelo=nombre).exists()
+    )
+
+
+def _finalizar_eliminacion(id_usuario, archivos):
+    """Después del commit, invalida caché y retira archivos sin referencias.
+
+    Un error del storage no revierte las filas ya eliminadas. Se registra para
+    una limpieza posterior; borrar antes del commit perdería medios al rollback.
+    """
+    invalidar_historial(id_usuario)
+    invalidar_datasets_analisis(id_usuario)
+    for storage, nombre in archivos:
+        try:
+            if not _archivo_aun_referenciado(nombre):
+                storage.delete(nombre)
+        except Exception:
+            logger.exception("No se pudo limpiar el archivo %s del dataset eliminado", nombre)
+
+
+def eliminar_dataset_analisis(id_muestra):
+    """Elimina físicamente Particula -> Analisis -> Muestra de forma atómica.
+
+    El bloqueo de la Muestra impide altas concurrentes de Analisis mediante la
+    clave foránea en PostgreSQL. Los Analisis existentes también se bloquean y
+    se rechaza la eliminación mientras hay trabajo en cola o en curso.
+    """
+    with transaction.atomic():
+        muestra = get_object_or_404(Muestra.objects.select_for_update(), pk=id_muestra)
+        imagenes = list(
+            Analisis.objects.select_for_update()
+            .filter(fk_muestra=muestra)
+            .order_by("pk")
+            .only("pk", "estado", "ruta_imagen_original", "ruta_imagen_segmentada")
+        )
+        if any(imagen.estado not in {"COMPLETADO", "ERROR"} for imagen in imagenes):
+            raise DatasetAnalisisEnProcesoError(
+                "Hay imágenes en cola o procesándose. Espera a que finalicen antes de eliminar."
+            )
+
+        archivos = {}
+        for imagen in imagenes:
+            for campo in (imagen.ruta_imagen_original, imagen.ruta_imagen_segmentada):
+                if campo.name:
+                    # Un nombre físico repetido se elimina una sola vez.
+                    archivos[(id(campo.storage), campo.name)] = (campo.storage, campo.name)
+
+        ids = [imagen.pk for imagen in imagenes]
+        particulas_eliminadas = 0
+        if ids:
+            # Estas relaciones tienen on_delete=PROTECT: eliminar en este orden.
+            particulas_eliminadas, _ = Particula.objects.filter(
+                fk_analisis_id__in=ids
+            ).delete()
+            Analisis.objects.filter(pk__in=ids).delete()
+        id_usuario = muestra.fk_usuario_id
+        muestra.delete()
+
+        transaction.on_commit(
+            lambda: _finalizar_eliminacion(id_usuario, tuple(archivos.values()))
+        )
+        return {
+            "id_muestra": id_muestra,
+            "eliminado": True,
+            "analisis_eliminados": len(ids),
+            "particulas_eliminadas": particulas_eliminadas,
+            "archivos_programados": len(archivos),
+        }

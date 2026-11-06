@@ -4,7 +4,9 @@ import logging
 from uuid import uuid4
 
 from django.conf import settings
+from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Max, Sum
+from django.db.models.deletion import ProtectedError
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -34,6 +36,7 @@ from .serializers import (
     ModeloCatalogoSerializer,
     ModeloImportarSerializer,
     ModeloMetadatosActualizarSerializer,
+    MuestraAdminActualizarSerializer,
     MuestraSerializer,
     RegistroSerializer,
     TokenObtainPairSerializer,
@@ -43,8 +46,10 @@ from .serializers import (
 )
 from .services.analisis import ejecutar_analisis
 from .services.datasets_analisis import (
+    DatasetAnalisisEnProcesoError,
     ESTADOS_DATASET,
     datasets_analisis_en_cache,
+    eliminar_dataset_analisis,
     imagenes_dataset,
     invalidar_datasets_analisis,
     muestras_con_totales,
@@ -541,6 +546,63 @@ class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
     )
     def get(self, request, pk):
         return super().get(request, pk)
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_actualizar",
+        summary="Editar los metadatos de un lote de cualquier usuario",
+        request=MuestraAdminActualizarSerializer,
+        responses={200: DatasetAnalisisDetalleSerializer, 400: None, 404: None},
+    )
+    def patch(self, request, pk):
+        with transaction.atomic():
+            muestra = get_object_or_404(Muestra.objects.select_for_update(), pk=pk)
+            serializer = MuestraAdminActualizarSerializer(
+                muestra, data=request.data, partial=True
+            )
+            if not serializer.is_valid():
+                return self.error(
+                    formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST
+                )
+            serializer.save()
+            id_usuario = muestra.fk_usuario_id
+            transaction.on_commit(lambda: invalidar_datasets_analisis(id_usuario))
+
+        # Regresa el mismo formato que GET /<id>/, actualizado desde PostgreSQL.
+        actualizado = get_object_or_404(
+            muestras_con_totales(global_admin=True), pk=pk
+        )
+        totales = totales_particulas([actualizado])
+        resultado = resumen_dataset(actualizado, request, totales.get(pk, 0))
+        resultado["analisis"] = imagenes_dataset(actualizado, request)
+        return self.response(resultado)
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_eliminar",
+        summary="Eliminar un lote terminado, sus análisis, partículas y archivos propios",
+        description=(
+            "Rechaza con HTTP 409 los lotes con análisis EN_COLA o EN_PROCESO. "
+            "Elimina Particula, Analisis y Muestra en una transacción. Tras el commit "
+            "invalida los cachés y elimina imágenes originales/anotadas que no "
+            "estén referenciadas en otras tablas; si falla el storage, registra "
+            "el error para limpieza posterior. No afecta datasets ZIP de entrenamiento."
+        ),
+        request=None,
+        responses={200: None, 404: None, 409: None},
+    )
+    def delete(self, request, pk):
+        try:
+            resultado = eliminar_dataset_analisis(pk)
+        except DatasetAnalisisEnProcesoError as exc:
+            return self.error(str(exc), status=status.HTTP_409_CONFLICT)
+        except (ProtectedError, IntegrityError):
+            logger.exception("El dataset %s contiene referencias que impiden eliminarlo", pk)
+            return self.error(
+                "El dataset tiene referencias protegidas y no pudo eliminarse.",
+                status=status.HTTP_409_CONFLICT,
+            )
+        return self.response(resultado)
 
 
 class AnalisisDetailView(StandardAPIView):

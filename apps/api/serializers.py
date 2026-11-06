@@ -144,6 +144,27 @@ class MuestraSerializer(serializers.ModelSerializer):
         read_only_fields = ("id_muestra", "fecha_registro", "total_analisis")
 
 
+class MuestraAdminActualizarSerializer(serializers.ModelSerializer):
+    """Campos editables de un lote de análisis, sin cambiar propietario ni imágenes."""
+
+    class Meta:
+        model = Muestra
+        fields = (
+            "codigo", "punto_monitoreo", "fecha_colecta",
+            "latitud", "longitud", "observaciones",
+        )
+
+    def validate(self, attrs):
+        desconocidos = set(self.initial_data) - set(self.fields)
+        if desconocidos:
+            raise serializers.ValidationError({
+                "campos": f"No se pueden editar: {', '.join(sorted(desconocidos))}."
+            })
+        if not attrs:
+            raise serializers.ValidationError("Indica al menos un campo para actualizar.")
+        return attrs
+
+
 class MuestraResumenSerializer(serializers.ModelSerializer):
     class Meta:
         model = Muestra
