@@ -8,7 +8,6 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 import yaml
-
 from django.conf import settings
 from django.core.files import File
 from django.db import close_old_connections, transaction

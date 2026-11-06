@@ -24,6 +24,55 @@ services:
     depends_on:
       database:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery_worker:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Una tarea YOLO a la vez por defecto; subir la concurrencia solo
+    # despues de medir RAM/CPU del VPS. La cola acepta multiples cargas.
+    command:
+      - sh
+      - -c
+      - >-
+        exec /app/.venv/bin/celery -A core worker
+        --loglevel=info -Q analisis
+        --concurrency=$${CELERY_WORKER_CONCURRENCY:-1}
+    environment:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    volumes:
+      - backend_media:/app/media
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # No exponer 6379 al exterior. AOF conserva las tareas entre reinicios.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   nginx:
     image: nginx:1.27-alpine
@@ -67,6 +116,7 @@ services:
 volumes:
   backend_media:
   postgres_data:
+  redis_data:
 
 networks:
   dokploy-network:

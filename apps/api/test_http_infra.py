@@ -2,7 +2,6 @@
 
 from django.test import TestCase
 
-
 ORIGEN_NETLIFY = "https://microplasticosveee.netlify.app"
 
 

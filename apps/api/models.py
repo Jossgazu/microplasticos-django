@@ -216,6 +216,9 @@ class Analisis(models.Model):
                                    related_name='analisis')
     modelo_version = models.CharField(max_length=20)
     id_tarea = models.CharField(max_length=64, null=True, blank=True)   # id de la tarea Celery
+    error_procesamiento = models.TextField(blank=True, default='')
+    fecha_inicio_procesamiento = models.DateTimeField(null=True, blank=True)
+    fecha_fin_procesamiento = models.DateTimeField(null=True, blank=True)
     fecha_analisis = models.DateTimeField(auto_now_add=True)
     ruta_imagen_original = models.FileField(upload_to='analisis/originales/', max_length=260)
     ruta_imagen_segmentada = models.FileField(upload_to='analisis/segmentadas/',

@@ -5,20 +5,36 @@ RUN apt-get update \
         openssh-client \
         libgl1 \
         libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system django \
+    && useradd --system --gid django --create-home --home-dir /home/django django
 
 ENV PYTHONUNBUFFERED=1 \
-    UV_PYTHON=/usr/local/bin/python3
+    UV_PYTHON=/usr/local/bin/python3 \
+    UV_LINK_MODE=copy
 
 WORKDIR /app
 
-COPY uv.lock pyproject.toml ./
+# El código no se instala como paquete: solo dependencias bloqueadas.
+COPY uv.lock pyproject.toml README.md ./
 
-RUN uv sync --frozen
+RUN uv sync --frozen --no-build --no-install-project \
+    && rm -rf /root/.cache/uv
 
-COPY . /app
+# Evita COPY .: no arrastrar claves, historial Git, datasets privados ni .env.
+# El proceso web no puede modificar su código o los pesos del modelo.
+COPY --chown=root:root apps/ ./apps/
+COPY --chown=root:root core/ ./core/
+COPY --chown=root:root --chmod=644 manage.py ./manage.py
+COPY --chown=root:root --chmod=644 modelos/best.pt ./modelos/best.pt
+RUN chmod -R go-w /app/apps /app/core \
+    && chmod 755 /app/modelos \
+    && chmod 644 /app/modelos/best.pt \
+    && mkdir -p /app/media /app/staticfiles \
+    && chown -R django:django /app/media /app/staticfiles
+
+USER django
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && uv run --frozen --no-sync python manage.py collectstatic --noinput && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
-# CMD ["sh", "-c", "uv run --frozen --no-sync python manage.py migrate && uv run --frozen --no-sync python manage.py collectstatic --noinput && exec uv run --frozen --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]
+CMD ["sh", "-c", "/app/.venv/bin/python manage.py migrate && /app/.venv/bin/python manage.py collectstatic --noinput && exec /app/.venv/bin/gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 120"]

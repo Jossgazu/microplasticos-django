@@ -10,8 +10,13 @@ from ..models import Analisis, Particula
 from .inferencia import servicio_yolo
 
 
-@transaction.atomic
 def ejecutar_analisis(analisis: Analisis) -> Analisis:
+    """Procesa YOLO fuera de la transacción y confirma resultados de forma atómica.
+
+    El lock corto final protege frente a una reentrega de la misma tarea.
+    """
+    if analisis.estado == "COMPLETADO":
+        return analisis
     inicio = perf_counter()
     try:
         resultado = servicio_yolo.analizar(analisis.ruta_imagen_original.path)
@@ -37,22 +42,26 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
         )
         for detector in resultado["detecciones"]
     ]
-    Particula.objects.bulk_create(particulas)
-
-    analisis.ruta_imagen_segmentada.save(
-        f"analisis_{analisis.pk}_anotada.jpg",
-        ContentFile(resultado["imagen_anotada"]),
-        save=False,
-    )
-    analisis.modelo_version = resultado["modelo_version"]
-    analisis.tiempo_procesamiento_s = Decimal(str(round(perf_counter() - inicio, 2)))
-    analisis.estado = "COMPLETADO"
-    analisis.save(
-        update_fields=[
-            "ruta_imagen_segmentada",
-            "modelo_version",
-            "tiempo_procesamiento_s",
-            "estado",
-        ]
-    )
-    return analisis
+    with transaction.atomic():
+        actual = Analisis.objects.select_for_update().get(pk=analisis.pk)
+        if actual.estado == "COMPLETADO":
+            return actual
+        # Reintentos y redelivery no deben duplicar partículas.
+        actual.particulas.all().delete()
+        Particula.objects.bulk_create(particulas)
+        actual.ruta_imagen_segmentada.save(
+            f"analisis_{analisis.pk}_anotada.jpg",
+            ContentFile(resultado["imagen_anotada"]),
+            save=False,
+        )
+        actual.modelo_version = resultado["modelo_version"]
+        actual.tiempo_procesamiento_s = Decimal(str(round(perf_counter() - inicio, 2)))
+        actual.error_procesamiento = ""
+        actual.estado = "COMPLETADO"
+        actual.save(
+            update_fields=[
+                "ruta_imagen_segmentada", "modelo_version", "tiempo_procesamiento_s",
+                "error_procesamiento", "estado",
+            ]
+        )
+    return actual

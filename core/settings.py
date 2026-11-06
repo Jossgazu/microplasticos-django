@@ -201,6 +201,29 @@ MODEL_IMAGE_SIZE = env.int('MODEL_IMAGE_SIZE', default=640)
 MODEL_DEVICE = env('MODEL_DEVICE', default='cpu')
 UM_POR_PIXEL = env.float('UM_POR_PIXEL', default=1.0)
 
+# Gunicorn solo acepta y registra imágenes; el worker Celery efectúa YOLO.
+# El estado y el historial residen en la base relacional, no en la RAM ni en Redis.
+ANALISIS_ASINCRONO = env.bool('ANALISIS_ASINCRONO', default=True)
+CELERY_BROKER_URL = env('CELERY_BROKER_URL', default='redis://redis:6379/0')
+CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND', default='redis://redis:6379/1')
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 3600}
+CELERY_RESULT_EXPIRES = 86400
+CELERY_TASK_DEFAULT_QUEUE = 'analisis'
+CELERY_TASK_ROUTES = {'apps.api.tasks.procesar_imagen': {'queue': 'analisis'}}
+# Redis DB 2 acelera la consulta repetida del historial. PostgreSQL sigue
+# siendo la fuente de verdad, por lo que el caché se puede vaciar sin pérdida.
+HISTORIAL_CACHE_SEGUNDOS = env.int('HISTORIAL_CACHE_SEGUNDOS', default=20)
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': env('REDIS_CACHE_URL', default='redis://redis:6379/2'),
+    },
+}
+
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 DATA_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024

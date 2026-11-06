@@ -1,11 +1,13 @@
 import csv
 import json
-from django.utils import timezone
+import logging
+from uuid import uuid4
 
 from django.conf import settings
 from django.db.models import Avg, Count, Max, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -36,7 +38,11 @@ from .serializers import (
 )
 from .services.analisis import ejecutar_analisis
 from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
+from .services.historial import historial_en_cache, invalidar_historial
 from .services.inferencia import ModeloNoDisponibleError
+from .tasks import procesar_imagen
+
+logger = logging.getLogger(__name__)
 
 
 def formato_errores(serializer):
@@ -256,17 +262,19 @@ class AnalisisListCreateView(StandardAPIView):
                 )
             analisis = analisis.filter(fecha_analisis__date__lte=fecha)
 
-        serializer = AnalisisSerializer(
-            analisis, many=True, context={"request": request}
+        datos = historial_en_cache(
+            request.user.pk, request,
+            lambda: AnalisisSerializer(analisis, many=True, context={"request": request}).data,
         )
-        return self.paginate(request, serializer.data)
+        return self.paginate(request, datos)
 
     @extend_schema(
         tags=["Análisis"],
-        summary="Subir una imagen y ejecutar el modelo YOLO11",
+        summary="Subir una imagen y encolar YOLO11 para procesamiento persistente",
         request=AnalisisCreateSerializer,
         responses={
             201: AnalisisSerializer,
+            202: AnalisisSerializer,
             400: None,
             401: None,
             503: None,
@@ -282,8 +290,33 @@ class AnalisisListCreateView(StandardAPIView):
         analisis = serializer.save(
             fk_usuario=request.user,
             modelo_version=settings.MODEL_VERSION,
-            estado="EN_PROCESO",
+            estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
         )
+        invalidar_historial(request.user.pk)
+        if settings.ANALISIS_ASINCRONO:
+            identificador_tarea = str(uuid4())
+            analisis.id_tarea = identificador_tarea
+            analisis.save(update_fields=["id_tarea"])
+            try:
+                # Encolar DESPUÉS de crear el registro, para que el worker
+                # encuentre la imagen en el volumen compartido.
+                procesar_imagen.apply_async(
+                    args=[analisis.pk], task_id=identificador_tarea, queue="analisis"
+                )
+            except Exception:
+                logger.exception("No se pudo encolar el análisis %s", analisis.pk)
+                analisis.estado = "ERROR"
+                analisis.error_procesamiento = "El servicio de cola no está disponible."
+                analisis.save(update_fields=["estado", "error_procesamiento"])
+                return self.error(
+                    "El servicio de procesamiento está temporalmente no disponible.",
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return self.response(
+                AnalisisSerializer(analisis, context={"request": request}).data,
+                status=status.HTTP_202_ACCEPTED,
+            )
+
         try:
             ejecutar_analisis(analisis)
         except ModeloNoDisponibleError as exc:

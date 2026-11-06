@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import colorsys
 import hashlib
 import io
 import math
-import colorsys
 import threading
 from pathlib import Path
 from typing import Any
