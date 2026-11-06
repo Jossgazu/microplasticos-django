@@ -287,11 +287,21 @@ class AnalisisListCreateView(StandardAPIView):
         if not serializer.is_valid():
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
 
-        analisis = serializer.save(
-            fk_usuario=request.user,
-            modelo_version=settings.MODEL_VERSION,
-            estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
-        )
+        try:
+            analisis = serializer.save(
+                fk_usuario=request.user,
+                modelo_version=settings.MODEL_VERSION,
+                estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
+            )
+        except OSError:
+            logger.exception(
+                "No se pudo almacenar la imagen original del usuario %s",
+                request.user.pk,
+            )
+            return self.error(
+                "El servidor no pudo guardar la imagen. Comprueba el almacenamiento.",
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         invalidar_historial(request.user.pk)
         if settings.ANALISIS_ASINCRONO:
             identificador_tarea = str(uuid4())
@@ -321,8 +331,18 @@ class AnalisisListCreateView(StandardAPIView):
             ejecutar_analisis(analisis)
         except ModeloNoDisponibleError as exc:
             analisis.estado = "ERROR"
-            analisis.save(update_fields=["estado"])
+            analisis.error_procesamiento = "No se pudo ejecutar el modelo YOLO."
+            analisis.save(update_fields=["estado", "error_procesamiento"])
             return self.error(str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception:
+            logger.exception("Error persistiendo resultado del análisis %s", analisis.pk)
+            analisis.estado = "ERROR"
+            analisis.error_procesamiento = "El análisis no pudo completarse."
+            analisis.save(update_fields=["estado", "error_procesamiento"])
+            return self.error(
+                "El servidor no pudo completar el análisis. Consulta los registros.",
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
         return self.response(
             AnalisisSerializer(analisis, context={"request": request}).data,

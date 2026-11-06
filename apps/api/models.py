@@ -214,7 +214,10 @@ class Analisis(models.Model):
                                    related_name='analisis')
     fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
                                    related_name='analisis')
-    modelo_version = models.CharField(max_length=20)
+    # Entrenamiento.version admite 30 caracteres y también se almacena aquí.
+    # Si este campo queda en 20, PostgreSQL falla al guardar un análisis
+    # procesado con un modelo importado cuya versión tenga 21-30 caracteres.
+    modelo_version = models.CharField(max_length=30)
     id_tarea = models.CharField(max_length=64, null=True, blank=True)   # id de la tarea Celery
     error_procesamiento = models.TextField(blank=True, default='')
     fecha_inicio_procesamiento = models.DateTimeField(null=True, blank=True)
