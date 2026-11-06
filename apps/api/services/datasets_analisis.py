@@ -13,6 +13,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, CharField, Count, F, Max, OuterRef, Q, Subquery, Value, When
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 
 from ..models import Analisis, Dataset, Entrenamiento, Imagen, Muestra, Particula
 from .historial import invalidar_historial
@@ -140,17 +141,21 @@ def totales_particulas(muestras):
     return {fila["fk_analisis__fk_muestra_id"]: fila["total"] for fila in filas}
 
 
-def url_archivo(request, campo, nombre):
-    if not nombre:
+def url_archivo(request, id_analisis, tipo, nombre):
+    if not id_analisis or not nombre:
         return None
-    # Delega al Storage de Django: funciona con rutas locales y remotas.
-    url = Analisis._meta.get_field(campo).storage.url(str(nombre))
-    return request.build_absolute_uri(url)
+    return request.build_absolute_uri(
+        reverse("analisis-private-media", args=[id_analisis, tipo])
+    )
 
 
 def resumen_dataset(muestra, request, total_particulas=0):
-    ruta_original = url_archivo(request, "ruta_imagen_original", muestra.ultima_imagen_original)
-    ruta_anotada = url_archivo(request, "ruta_imagen_segmentada", muestra.ultima_imagen_anotada)
+    ruta_original = url_archivo(
+        request, muestra.ultima_imagen_id, "original", muestra.ultima_imagen_original
+    )
+    ruta_anotada = url_archivo(
+        request, muestra.ultima_imagen_id, "anotada", muestra.ultima_imagen_anotada
+    )
     usuario = muestra.fk_usuario
     return {
         "id_muestra": muestra.pk,
@@ -215,10 +220,10 @@ def imagenes_dataset(muestra, request):
             "error_procesamiento": imagen.error_procesamiento,
             "total_particulas": imagen.total_particulas,
             "ruta_imagen_original": url_archivo(
-                request, "ruta_imagen_original", imagen.ruta_imagen_original.name
+                request, imagen.pk, "original", imagen.ruta_imagen_original.name
             ),
             "ruta_imagen_segmentada": url_archivo(
-                request, "ruta_imagen_segmentada", imagen.ruta_imagen_segmentada.name
+                request, imagen.pk, "anotada", imagen.ruta_imagen_segmentada.name
             ),
         }
         for imagen in analisis

@@ -50,7 +50,7 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
         actual.particulas.all().delete()
         Particula.objects.bulk_create(particulas)
         actual.ruta_imagen_segmentada.save(
-            f"analisis_{analisis.pk}_anotada.jpg",
+            "anotada.jpg",
             ContentFile(resultado["imagen_anotada"]),
             save=False,
         )

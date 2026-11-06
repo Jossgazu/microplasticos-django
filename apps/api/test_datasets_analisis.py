@@ -70,7 +70,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         self.assertEqual(lote["imagen_reciente"]["id_analisis"], segunda.pk)
         self.assertEqual(
             lote["preview_url"],
-            f"http://testserver/media/analisis/originales/{self.muestra.pk}-2.png",
+            f"http://testserver/api/v1/private-media/analisis/{segunda.pk}/original/",
         )
 
         detalle = self.client.get(f"/api/v1/datasets-analisis/{self.muestra.pk}/")
@@ -81,7 +81,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         self.assertEqual(imagenes[1]["total_particulas"], 2)
         self.assertEqual(
             imagenes[1]["ruta_imagen_segmentada"],
-            f"http://testserver/media/analisis/segmentadas/{self.muestra.pk}-1.png",
+            f"http://testserver/api/v1/private-media/analisis/{primera.pk}/anotada/",
         )
 
     def test_usuario_no_puede_ver_lotes_de_otros_y_admin_ve_todos(self):
@@ -236,7 +236,10 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             despues = self.client.get("/api/v1/datasets-analisis/").data["results"][0]
             self.assertEqual(despues["estado"], "COMPLETADO")
             self.assertEqual(despues["total_particulas"], 1)
-            self.assertIn("analisis/segmentadas/", despues["preview_url"])
+            self.assertEqual(
+                despues["preview_url"],
+                f"http://testserver/api/v1/private-media/analisis/{analisis.pk}/anotada/",
+            )
 
             self.client.force_authenticate(user=admin)
             despues_admin = self.client.get("/api/v1/admin/datasets-analisis/").data["results"][0]
@@ -275,8 +278,8 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         con_host_b = self.client.get(
             "/api/v1/datasets-analisis/", HTTP_HOST="b.example"
         ).data["results"][0]
-        self.assertTrue(con_host_a["preview_url"].startswith("http://a.example/media/"))
-        self.assertTrue(con_host_b["preview_url"].startswith("http://b.example/media/"))
+        self.assertTrue(con_host_a["preview_url"].startswith("http://a.example/api/v1/private-media/"))
+        self.assertTrue(con_host_b["preview_url"].startswith("http://b.example/api/v1/private-media/"))
 
     @override_settings(DATASETS_ANALISIS_CACHE_SEGUNDOS=30)
     def test_si_redis_falla_la_consulta_continua(self):

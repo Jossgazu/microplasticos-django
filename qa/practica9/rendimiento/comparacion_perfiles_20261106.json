@@ -1,0 +1,65 @@
+{
+  "load": {
+    "solicitudes": 120,
+    "tasa_rps": 3.952,
+    "errores": 0,
+    "porcentaje_fallos": 0,
+    "checks_correctos": 120,
+    "checks_fallidos": 0,
+    "duracion_media_ms": 233.1,
+    "mediana_ms": 229.64,
+    "p90_ms": 244.25,
+    "p95_ms": 256.3,
+    "max_ms": 326.66,
+    "concurrencia_maxima_configurada": 5,
+    "observacion": "GET /healthz/; excluye YOLO; no se monitoreo CPU/RAM del VPS"
+  },
+  "stress": {
+    "solicitudes": 314,
+    "tasa_rps": 7.438,
+    "errores": 0,
+    "porcentaje_fallos": 0,
+    "checks_correctos": 314,
+    "checks_fallidos": 0,
+    "duracion_media_ms": 405.55,
+    "mediana_ms": 324.35,
+    "p90_ms": 707.46,
+    "p95_ms": 831.96,
+    "max_ms": 1355.21,
+    "concurrencia_maxima_configurada": 25,
+    "observacion": "GET /healthz/; excluye YOLO; no se monitoreo CPU/RAM del VPS"
+  },
+  "spike": {
+    "solicitudes": 215,
+    "tasa_rps": 7.399,
+    "errores": 0,
+    "porcentaje_fallos": 0,
+    "checks_correctos": 215,
+    "checks_fallidos": 0,
+    "duracion_media_ms": 453.16,
+    "mediana_ms": 395.23,
+    "p90_ms": 777.03,
+    "p95_ms": 825.03,
+    "max_ms": 936.19,
+    "concurrencia_maxima_configurada": 25,
+    "observacion": "GET /healthz/; excluye YOLO; no se monitoreo CPU/RAM del VPS",
+    "fases_aproximadas": {
+      "anterior_al_pico": {
+        "respuestas": 10,
+        "status_200": 10,
+        "p95_ms": 307.17
+      },
+      "durante_el_pico": {
+        "respuestas": 190,
+        "status_200": 190,
+        "p95_ms": 828.52
+      },
+      "recuperacion": {
+        "respuestas": 15,
+        "status_200": 15,
+        "p95_ms": 391.69
+      }
+    },
+    "nota_fases": "Grupos aproximados por segundos desde la primera respuesta, no mediciones exactas del instante de escalado."
+  }
+}

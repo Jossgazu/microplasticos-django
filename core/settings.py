@@ -58,6 +58,7 @@ INSTALLED_APPS = DJANGO_APPS + PROJECT_APPS + THIRD_PARTY_APPS
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'core.security.ReportOnlyCSPMiddleware',
     # Procesar los preflight OPTIONS antes de middlewares que puedan responder.
     'corsheaders.middleware.CorsMiddleware',
 
@@ -147,6 +148,15 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Las cuotas se comprueban por IP para anónimos y por usuario para autenticados.
+    # En despliegues con varios workers se usa el CACHES Redis compartido.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_register": "5/hour",
+        "auth_login": "10/min",
+        "auth_refresh": "30/min",
+        "auth_logout": "30/min",
+        "auth_csrf": "60/min",
+    },
 }
 
 SIMPLE_JWT = {
@@ -192,6 +202,46 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
     *env.list('CORS_ALLOWED_ORIGINS', default=[]),
 ]))
 CORS_URLS_REGEX = r'^/api/'
+CORS_ALLOW_CREDENTIALS = True
+
+# La SPA de Netlify y la API DuckDNS tienen orígenes y sitios distintos.
+# El token CSRF se envía explícitamente en el JSON de /auth/csrf/, porque
+# JavaScript en Netlify no puede leer cookies del host DuckDNS.
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+    'https://microplasticosveee.netlify.app',
+    'https://microplasticos.duckdns.org',
+    'http://localhost:5173',
+    'http://localhost:7100',
+    *env.list('CSRF_TRUSTED_ORIGINS', default=[]),
+]))
+
+AUTH_REFRESH_COOKIE_NAME = 'microplasticos_refresh'
+AUTH_REFRESH_COOKIE_PATH = '/api/v1/auth/'
+AUTH_REFRESH_COOKIE_MAX_AGE = int(SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'].total_seconds())
+AUTH_REFRESH_COOKIE_SECURE = not DEBUG
+AUTH_REFRESH_COOKIE_SAMESITE = 'None' if AUTH_REFRESH_COOKIE_SECURE else 'Lax'
+
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = 'None' if not DEBUG else 'Lax'
+SESSION_COOKIE_SAMESITE = 'Lax'
+SECURE_HSTS_SECONDS = 31536000 if not DEBUG else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_HSTS_PRELOAD = False
+SECURE_CONTENT_TYPE_NOSNIFF = True
+# En modo report-only: detectar fuentes incompatibles antes de endurecer CSP.
+CSP_REPORT_ONLY_POLICY = (
+    "default-src 'self'; "
+    "base-uri 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "script-src 'self'; "
+    "connect-src 'self' https://microplasticos.duckdns.org"
+)
 
 MODEL_PATH = Path(env('MODEL_PATH', default=str(BASE_DIR / 'modelos' / 'best.pt')))
 MODEL_VERSION = env('MODEL_VERSION', default='yolo11m-mp-v1')
@@ -243,8 +293,6 @@ STORAGES = {
     },
 }
 
-
-CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[])
 
 # Traefik termina TLS y Nginx conserva el protocolo original hacia Django.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

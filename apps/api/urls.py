@@ -19,9 +19,11 @@ from .views import (
     ModeloImportarView,
     ModelosCatalogoView,
     MuestraListCreateView,
+    MuestraDetailView,
     PerfilView,
     RegistroView,
     ResultadosExportarView,
+    TokenCsrfView,
     TokenObtainView,
     TokenRefreshView,
     UsuarioAdminDetailView,
@@ -31,12 +33,14 @@ from .views import (
 app_name = "api"
 
 urlpatterns = [
+    path("auth/csrf/", TokenCsrfView.as_view(), name="csrf"),
     path("auth/registro/", RegistroView.as_view(), name="registro"),
     path("auth/token/", TokenObtainView.as_view(), name="token"),
     path("auth/token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("auth/perfil/", PerfilView.as_view(), name="perfil"),
     path("auth/cerrar-sesion/", CerrarSesionView.as_view(), name="cerrar-sesion"),
     path("muestras/", MuestraListCreateView.as_view(), name="muestras"),
+    path("muestras/<int:pk>/", MuestraDetailView.as_view(), name="muestras-detail"),
     path("datasets-analisis/", DatasetsAnalisisListView.as_view(), name="datasets-analisis"),
     path("datasets-analisis/<int:pk>/", DatasetsAnalisisDetailView.as_view(), name="datasets-analisis-detail"),
     path("analisis/", AnalisisListCreateView.as_view(), name="analisis"),

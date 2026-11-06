@@ -19,6 +19,21 @@ HISTORIAL_CACHE_SEGUNDOS = 0
 DATASETS_ANALISIS_CACHE_SEGUNDOS = 0
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
+# Los tests funcionales comparten IP (127.0.0.1) y ejecutan decenas de logins:
+# evitar falsos 429 por acumulación entre casos. Las pruebas dedicadas de
+# seguridad fuerzan límites pequeños mediante @override_settings.
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,
+    "DEFAULT_THROTTLE_RATES": {
+        **REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
+        "auth_register": "10000/hour",
+        "auth_login": "10000/min",
+        "auth_refresh": "10000/min",
+        "auth_logout": "10000/min",
+        "auth_csrf": "10000/min",
+    },
+}
+
 STORAGES = {
     **BASE_STORAGES,
     "staticfiles": {

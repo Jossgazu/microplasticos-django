@@ -300,23 +300,22 @@ class AnalisisSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
-    def _file_url(self, archivo):
-        if not archivo:
+    def _file_url(self, obj, archivo, tipo):
+        if not archivo or not archivo.name:
             return None
-        try:
-            url = archivo.url
-        except ValueError:
-            return None
+        from django.urls import reverse
+
+        url = reverse("analisis-private-media", args=[obj.pk, tipo])
         request = self.context.get("request")
         return request.build_absolute_uri(url) if request else url
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_ruta_imagen_original(self, obj):
-        return self._file_url(obj.ruta_imagen_original)
+        return self._file_url(obj, obj.ruta_imagen_original, "original")
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_ruta_imagen_segmentada(self, obj):
-        return self._file_url(obj.ruta_imagen_segmentada)
+        return self._file_url(obj, obj.ruta_imagen_segmentada, "anotada")
 
     @extend_schema_field(ResumenAnalisisSerializer)
     def get_resumen(self, obj):
@@ -509,8 +508,11 @@ class DatasetSerializer(serializers.ModelSerializer):
     def get_archivo_url(self, obj):
         if not obj.archivo:
             return None
+        from django.urls import reverse
+
         request = self.context.get("request")
-        return request.build_absolute_uri(obj.archivo.url) if request else obj.archivo.url
+        url = reverse("dataset-private-media", args=[obj.pk])
+        return request.build_absolute_uri(url) if request else url
 
 
 class EntrenamientoSerializer(serializers.ModelSerializer):
@@ -539,8 +541,11 @@ class EntrenamientoSerializer(serializers.ModelSerializer):
     def get_modelo_url(self, obj):
         if not obj.ruta_modelo:
             return None
+        from django.urls import reverse
+
         request = self.context.get("request")
-        return request.build_absolute_uri(obj.ruta_modelo.url) if request else obj.ruta_modelo.url
+        url = reverse("entrenamiento-private-media", args=[obj.pk])
+        return request.build_absolute_uri(url) if request else url
 
 
 class EntrenamientoCreateSerializer(serializers.Serializer):

@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 from django.contrib.auth.models import (
@@ -229,6 +230,19 @@ class Muestra(models.Model):
 
 
 # ---------- 6. ANALISIS ----------
+def ruta_analisis_original(instance, filename):
+    """Nombre no predecible para cada nueva imagen, manteniendo su extensión."""
+    extension = Path(filename).suffix.lower()
+    if extension not in {".jpg", ".jpeg", ".png", ".webp"}:
+        extension = ".bin"
+    return f"analisis/originales/{uuid4().hex}{extension}"
+
+
+def ruta_analisis_anotada(instance, filename):
+    """La salida YOLO se guarda como JPEG con UUID independiente."""
+    return f"analisis/segmentadas/{uuid4().hex}.jpg"
+
+
 class Analisis(models.Model):
     ESTADOS = [('EN_COLA', 'En cola'), ('EN_PROCESO', 'En proceso'),
                ('COMPLETADO', 'Completado'), ('ERROR', 'Error')]
@@ -247,8 +261,8 @@ class Analisis(models.Model):
     fecha_inicio_procesamiento = models.DateTimeField(null=True, blank=True)
     fecha_fin_procesamiento = models.DateTimeField(null=True, blank=True)
     fecha_analisis = models.DateTimeField(auto_now_add=True)
-    ruta_imagen_original = models.FileField(upload_to='analisis/originales/', max_length=260)
-    ruta_imagen_segmentada = models.FileField(upload_to='analisis/segmentadas/',
+    ruta_imagen_original = models.FileField(upload_to=ruta_analisis_original, max_length=260)
+    ruta_imagen_segmentada = models.FileField(upload_to=ruta_analisis_anotada,
                                               max_length=260, null=True, blank=True)
     canal_led = models.CharField(max_length=20)
     tiempo_procesamiento_s = models.DecimalField(max_digits=6, decimal_places=2,

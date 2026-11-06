@@ -8,13 +8,19 @@ from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Max, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import StreamingHttpResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
 from django.utils.dateparse import parse_date
+from django.views.decorators.csrf import csrf_protect
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_api.views import StandardAPIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
@@ -26,8 +32,6 @@ from .serializers import (
     AnalisisCreateSerializer,
     AnalisisReporteSerializer,
     AnalisisSerializer,
-    AutenticacionSerializer,
-    CerrarSesionSerializer,
     DatasetAnalisisDetalleSerializer,
     DatasetAnalisisResumenSerializer,
     DatasetSerializer,
@@ -80,14 +84,80 @@ def redondear(valor, decimales=2):
     return round(float(valor), decimales) if valor is not None else None
 
 
+class _AuthSesionResponseSerializer(serializers.Serializer):
+    """El refresh nunca viaja en el JSON; solo en una cookie HttpOnly."""
+
+    access = serializers.CharField(read_only=True)
+    user = UsuarioSerializer(read_only=True)
+
+
+class _AuthAccessResponseSerializer(serializers.Serializer):
+    access = serializers.CharField(read_only=True)
+
+
+class _AuthCsrfResponseSerializer(serializers.Serializer):
+    csrfToken = serializers.CharField(read_only=True)
+
+
+class AuthScopedRateThrottle(ScopedRateThrottle):
+    """Leer cuotas vigentes para permitir overrides aislados por escenario de QA."""
+
+    def get_rate(self):
+        return api_settings.DEFAULT_THROTTLE_RATES.get(self.scope)
+
+
+def _guardar_refresh_cookie(respuesta, token):
+    respuesta.set_cookie(
+        key=settings.AUTH_REFRESH_COOKIE_NAME,
+        value=token,
+        max_age=settings.AUTH_REFRESH_COOKIE_MAX_AGE,
+        path=settings.AUTH_REFRESH_COOKIE_PATH,
+        secure=settings.AUTH_REFRESH_COOKIE_SECURE,
+        httponly=True,
+        samesite=settings.AUTH_REFRESH_COOKIE_SAMESITE,
+    )
+    return respuesta
+
+
+def _borrar_refresh_cookie(respuesta):
+    respuesta.delete_cookie(
+        key=settings.AUTH_REFRESH_COOKIE_NAME,
+        path=settings.AUTH_REFRESH_COOKIE_PATH,
+        samesite=settings.AUTH_REFRESH_COOKIE_SAMESITE,
+    )
+    return respuesta
+
+
+class TokenCsrfView(StandardAPIView):
+    """Entregar token CSRF legible por la SPA aunque esté en otro origen."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthScopedRateThrottle]
+    throttle_scope = "auth_csrf"
+
+    @extend_schema(
+        tags=["Autenticación"],
+        summary="Obtener un token CSRF para operaciones que consumen cookies",
+        responses={200: _AuthCsrfResponseSerializer},
+    )
+    def get(self, request):
+        # CsrfViewMiddleware adjunta la cookie cuando se llama get_token().
+        return self.response({"csrfToken": get_token(request._request)})
+
+
+@method_decorator(csrf_protect, name="dispatch")
 class RegistroView(StandardAPIView):
     permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthScopedRateThrottle]
+    throttle_scope = "auth_register"
 
     @extend_schema(
         tags=["Autenticación"],
         summary="Registrar una cuenta de investigador",
         request=RegistroSerializer,
-        responses={201: AutenticacionSerializer, 400: None},
+        responses={201: _AuthSesionResponseSerializer, 400: None, 403: None, 429: None},
     )
     def post(self, request):
         serializer = RegistroSerializer(data=request.data)
@@ -95,52 +165,79 @@ class RegistroView(StandardAPIView):
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
         usuario = serializer.save()
         refresh = TokenObtainPairSerializer.get_token(usuario)
-        return self.response(
-            {
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
-                "user": UsuarioSerializer(usuario).data,
-            },
-            status=status.HTTP_201_CREATED,
+        return _guardar_refresh_cookie(
+            self.response(
+                {"access": str(refresh.access_token), "user": UsuarioSerializer(usuario).data},
+                status=status.HTTP_201_CREATED,
+            ),
+            str(refresh),
         )
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class TokenObtainView(StandardAPIView):
     permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthScopedRateThrottle]
+    throttle_scope = "auth_login"
 
     @extend_schema(
         tags=["Autenticación"],
         summary="Iniciar sesión con correo o nombre de usuario",
         request=TokenObtainPairSerializer,
-        responses={200: AutenticacionSerializer, 401: None},
+        responses={200: _AuthSesionResponseSerializer, 401: None, 403: None, 429: None},
     )
     def post(self, request):
         serializer = TokenObtainPairSerializer(
             data=request.data, context={"request": request}
         )
-        if not serializer.is_valid():
+        try:
+            valido = serializer.is_valid()
+        except AuthenticationFailed:
+            # DRF convierte AuthenticationFailed en 403 si no hay autenticador
+            # que anuncie WWW-Authenticate; el login responde 401 de forma explícita.
+            return self.error("Credenciales inválidas.", status=status.HTTP_401_UNAUTHORIZED)
+        if not valido:
             return self.error(formato_errores(serializer), status=status.HTTP_401_UNAUTHORIZED)
-        return self.response(serializer.validated_data)
+        datos = serializer.validated_data
+        return _guardar_refresh_cookie(
+            self.response({"access": datos["access"], "user": datos["user"]}),
+            datos["refresh"],
+        )
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class TokenRefreshView(StandardAPIView):
     permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthScopedRateThrottle]
+    throttle_scope = "auth_refresh"
 
     @extend_schema(
         tags=["Autenticación"],
-        summary="Renovar el token de acceso",
-        request=TokenRefreshSerializer,
-        responses={200: TokenRefreshSerializer, 401: None},
+        summary="Renovar access desde cookie HttpOnly, rotando y revocando el refresh anterior",
+        request=None,
+        responses={200: _AuthAccessResponseSerializer, 401: None, 403: None, 429: None},
     )
     def post(self, request):
-        serializer = TokenRefreshSerializer(data=request.data)
+        refresh_actual = request.COOKIES.get(settings.AUTH_REFRESH_COOKIE_NAME)
+        if not refresh_actual:
+            return self.error("No hay una sesión de renovación activa.", status=status.HTTP_401_UNAUTHORIZED)
+        serializer = TokenRefreshSerializer(data={"refresh": refresh_actual})
         try:
             valido = serializer.is_valid()
         except TokenError as exc:
-            return self.error(str(exc), status=status.HTTP_401_UNAUTHORIZED)
+            return _borrar_refresh_cookie(
+                self.error(str(exc), status=status.HTTP_401_UNAUTHORIZED)
+            )
         if not valido:
-            return self.error(formato_errores(serializer), status=status.HTTP_401_UNAUTHORIZED)
-        return self.response(serializer.validated_data)
+            return _borrar_refresh_cookie(
+                self.error(formato_errores(serializer), status=status.HTTP_401_UNAUTHORIZED)
+            )
+        datos = serializer.validated_data
+        resultado = self.response({"access": datos["access"]})
+        # SimpleJWT invalidó la cookie anterior al rotar (BLACKLIST_AFTER_ROTATION).
+        return _guardar_refresh_cookie(resultado, datos.get("refresh", refresh_actual))
 
 
 class PerfilView(StandardAPIView):
@@ -151,24 +248,31 @@ class PerfilView(StandardAPIView):
         return self.response(UsuarioSerializer(request.user).data)
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class CerrarSesionView(StandardAPIView):
-    permission_classes = [IsAuthenticated]
+    # Logout también debe funcionar si expiró el access en memoria.
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthScopedRateThrottle]
+    throttle_scope = "auth_logout"
 
     @extend_schema(
         tags=["Autenticación"],
         summary="Invalidar el token de refresco",
-        request=CerrarSesionSerializer,
-        responses={200: None, 400: None},
+        request=None,
+        responses={200: None, 403: None, 429: None},
     )
     def post(self, request):
-        serializer = CerrarSesionSerializer(data=request.data)
-        if not serializer.is_valid():
-            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
-        try:
-            RefreshToken(serializer.validated_data["refresh"]).blacklist()
-        except TokenError as exc:
-            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
-        return self.response({"detail": "Sesión cerrada correctamente."})
+        token = request.COOKIES.get(settings.AUTH_REFRESH_COOKIE_NAME)
+        if token:
+            try:
+                RefreshToken(token).blacklist()
+            except TokenError:
+                # Cookie vencida o ya invalidada: cerrar sesión sigue siendo idempotente.
+                pass
+        return _borrar_refresh_cookie(
+            self.response({"detail": "Sesión cerrada correctamente."})
+        )
 
 
 class MuestraListCreateView(StandardAPIView):
@@ -237,6 +341,47 @@ class MuestraListCreateView(StandardAPIView):
         return self.response(
             MuestraSerializer(muestra).data, status=status.HTTP_201_CREATED
         )
+
+
+class MuestraDetailView(StandardAPIView):
+    """Consulta/edición de la Muestra propia sin alterar los análisis del lote."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Muestras"],
+        operation_id="muestras_detail",
+        summary="Consultar una muestra propia para continuar una sesión",
+        responses={200: MuestraSerializer, 404: None},
+    )
+    def get(self, request, pk):
+        muestra = get_object_or_404(Muestra, pk=pk, fk_usuario=request.user)
+        return self.response(MuestraSerializer(muestra).data)
+
+    @extend_schema(
+        tags=["Muestras"],
+        operation_id="muestras_actualizar",
+        summary="Editar metadatos de una muestra propia sin duplicar ni borrar sus imágenes",
+        request=MuestraAdminActualizarSerializer,
+        responses={200: MuestraSerializer, 400: None, 404: None},
+    )
+    def patch(self, request, pk):
+        with transaction.atomic():
+            muestra = get_object_or_404(
+                Muestra.objects.select_for_update(), pk=pk, fk_usuario=request.user
+            )
+            serializer = MuestraAdminActualizarSerializer(
+                muestra, data=request.data, partial=True
+            )
+            if not serializer.is_valid():
+                return self.error(
+                    formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST
+                )
+            serializer.save()
+            transaction.on_commit(
+                lambda: invalidar_datasets_analisis(request.user.pk)
+            )
+        return self.response(MuestraSerializer(muestra).data)
 
 
 class AnalisisListCreateView(StandardAPIView):

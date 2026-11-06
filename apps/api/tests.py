@@ -135,7 +135,17 @@ class AdministradorDjangoTests(APITestCase):
 
 
 class AutenticacionTests(APIBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        # ScopedRateThrottle usa el caché global: una ejecución previa de otras
+        # suites no debe agotar el límite de estas pruebas funcionales locales.
+        from django.core.cache import cache
+
+        cache.clear()
+
     def test_registro_devuelve_usuario_y_tokens(self):
+        from django.conf import settings
+
         respuesta = self.client.post(
             "/api/v1/auth/registro/",
             {
@@ -148,7 +158,9 @@ class AutenticacionTests(APIBaseTestCase):
         self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
         resultado = respuesta.data["results"]
         self.assertIn("access", resultado)
-        self.assertIn("refresh", resultado)
+        self.assertNotIn("refresh", resultado)
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, respuesta.cookies)
+        self.assertTrue(respuesta.cookies[settings.AUTH_REFRESH_COOKIE_NAME]["httponly"])
         self.assertEqual(resultado["user"]["rol"], "INVESTIGADOR")
         self.assertEqual(resultado["user"]["nombre_completo"], "Rodrigo Ayaque")
 
@@ -181,28 +193,64 @@ class AutenticacionTests(APIBaseTestCase):
         )
 
     def test_refresh_rota_y_logout_invalida_el_refresh(self):
-        tokens = self.autenticar()
+        from django.conf import settings
+
+        self.autenticar()
+        cookie = settings.AUTH_REFRESH_COOKIE_NAME
+        token_original = self.client.cookies[cookie].value
         respuesta = self.client.post(
             "/api/v1/auth/token/refresh/",
-            {"refresh": tokens["refresh"]},
             format="json",
         )
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
-        refresh_nuevo = respuesta.data["results"]["refresh"]
-        self.assertNotEqual(refresh_nuevo, tokens["refresh"])
+        self.assertIn("access", respuesta.data["results"])
+        self.assertNotIn("refresh", respuesta.data["results"])
+        refresh_nuevo = self.client.cookies[cookie].value
+        self.assertNotEqual(refresh_nuevo, token_original)
+        self.assertTrue(self.client.cookies[cookie]["httponly"])
 
         respuesta = self.client.post(
             "/api/v1/auth/cerrar-sesion/",
-            {"refresh": refresh_nuevo},
             format="json",
         )
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.cookies[cookie].value, "")
         respuesta = self.client.post(
             "/api/v1/auth/token/refresh/",
-            {"refresh": refresh_nuevo},
             format="json",
         )
         self.assertEqual(respuesta.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_y_logout_exigen_csrf_al_usar_cookies(self):
+        from rest_framework.test import APIClient
+
+        cliente = APIClient(enforce_csrf_checks=True)
+        csrf = cliente.get("/api/v1/auth/csrf/")
+        self.assertEqual(csrf.status_code, status.HTTP_200_OK)
+        csrf_token = csrf.data["results"]["csrfToken"]
+
+        sin_csrf = cliente.post(
+            "/api/v1/auth/token/",
+            {"email": self.usuario.email, "password": "ClaveSegura2026!"},
+            format="json",
+        )
+        self.assertEqual(sin_csrf.status_code, status.HTTP_403_FORBIDDEN)
+        autenticacion = cliente.post(
+            "/api/v1/auth/token/",
+            {"email": self.usuario.email, "password": "ClaveSegura2026!"},
+            format="json", HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(autenticacion.status_code, status.HTTP_200_OK)
+        self.assertEqual(cliente.post("/api/v1/auth/token/refresh/").status_code, 403)
+        self.assertEqual(
+            cliente.post("/api/v1/auth/token/refresh/", HTTP_X_CSRFTOKEN=csrf_token)
+            .status_code, 200,
+        )
+        self.assertEqual(cliente.post("/api/v1/auth/cerrar-sesion/").status_code, 403)
+        self.assertEqual(
+            cliente.post("/api/v1/auth/cerrar-sesion/", HTTP_X_CSRFTOKEN=csrf_token)
+            .status_code, 200,
+        )
 
 
 class MuestraTests(APIBaseTestCase):
@@ -241,19 +289,27 @@ class MuestraTests(APIBaseTestCase):
 
 
 class MediaTests(APIBaseTestCase):
-    def test_publica_archivos_multimedia_con_debug_desactivado(self):
-        from django.conf import settings
+    def test_media_publica_bloqueada_y_archivo_historico_solo_con_jwt(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
 
         contenido = b"\xff\xd8contenido-jpeg\xff\xd9"
-        media_root = Path(settings.MEDIA_ROOT)
-        media_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=media_root) as directorio:
-            ruta = Path(directorio) / "prueba.jpg"
+        with tempfile.TemporaryDirectory() as directorio:
+            ruta_relativa = "analisis/originales/analisis_76.jpg"
+            ruta = Path(directorio) / ruta_relativa
+            ruta.parent.mkdir(parents=True, exist_ok=True)
             ruta.write_bytes(contenido)
-            ruta_relativa = ruta.relative_to(media_root).as_posix()
-
-            with override_settings(DEBUG=False):
-                respuesta = self.client.get(f"/media/{ruta_relativa}")
+            analisis = Analisis.objects.create(
+                fk_muestra=self.muestra, fk_usuario=self.usuario,
+                modelo_version="v1", canal_led="BLANCO", estado="COMPLETADO",
+                ruta_imagen_original=ruta_relativa,
+            )
+            with override_settings(DEBUG=False, MEDIA_ROOT=directorio):
+                self.assertEqual(self.client.get(f"/media/{ruta_relativa}").status_code, 404)
+                token = str(RefreshToken.for_user(self.usuario).access_token)
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+                respuesta = self.client.get(
+                    f"/api/v1/private-media/analisis/{analisis.pk}/original/"
+                )
                 self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
                 self.assertEqual(respuesta["Content-Type"], "image/jpeg")
                 self.assertEqual(

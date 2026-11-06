@@ -1,0 +1,90 @@
+{
+  "fecha_utc": "2026-11-06T21:45:16.881Z",
+  "entorno": "Produccion HTTPS, publico, sin credenciales",
+  "frontend": "https://microplasticosveee.netlify.app",
+  "backend": "https://microplasticos.duckdns.org",
+  "casos": [
+    {
+      "id": "HTTP-01",
+      "estado": "APROBADO",
+      "esperado": "GET https://microplasticosveee.netlify.app/ devuelve HTTP 200",
+      "obtenido": "HTTP 200, content-type: text/html; charset=UTF-8",
+      "duracion_ms": 786
+    },
+    {
+      "id": "HTTP-02",
+      "estado": "APROBADO",
+      "esperado": "GET https://microplasticos.duckdns.org/healthz/ devuelve HTTP 200",
+      "obtenido": "HTTP 200, content-type: application/json",
+      "duracion_ms": 1219
+    },
+    {
+      "id": "AUTH-01",
+      "estado": "APROBADO",
+      "esperado": "GET https://microplasticos.duckdns.org/api/v1/auth/perfil/ devuelve HTTP 401",
+      "obtenido": "HTTP 401, content-type: application/json",
+      "duracion_ms": 734
+    },
+    {
+      "id": "AUTH-02",
+      "estado": "APROBADO",
+      "esperado": "GET https://microplasticos.duckdns.org/api/v1/admin/usuarios/ devuelve HTTP 401",
+      "obtenido": "HTTP 401, content-type: application/json",
+      "duracion_ms": 232
+    },
+    {
+      "id": "E2E-01",
+      "estado": "APROBADO",
+      "esperado": "La pagina publica presenta titulo y contenido principal",
+      "obtenido": "Titulo visible en https://microplasticosveee.netlify.app/",
+      "duracion_ms": 5935
+    },
+    {
+      "id": "E2E-02",
+      "estado": "APROBADO",
+      "esperado": "Como funciona lleva a la seccion de metodologia",
+      "obtenido": "Metodologia visible",
+      "duracion_ms": 362
+    },
+    {
+      "id": "E2E-03",
+      "estado": "APROBADO",
+      "esperado": "Iniciar un analisis redirige a login cuando no hay sesion",
+      "obtenido": "Formulario de login visible en https://microplasticosveee.netlify.app/login",
+      "duracion_ms": 2013
+    },
+    {
+      "id": "E2E-04",
+      "estado": "APROBADO",
+      "esperado": "Ruta /registro accesible con formulario de registro",
+      "obtenido": "Formulario de registro visible en https://microplasticosveee.netlify.app/registro",
+      "duracion_ms": 954
+    },
+    {
+      "id": "E2E-05",
+      "estado": "APROBADO",
+      "esperado": "/panel exige login sin sesion",
+      "obtenido": "Redirigido a https://microplasticosveee.netlify.app/login",
+      "duracion_ms": 1077
+    },
+    {
+      "id": "E2E-06",
+      "estado": "APROBADO",
+      "esperado": "/admin/usuarios exige login sin sesion",
+      "obtenido": "Redirigido a https://microplasticosveee.netlify.app/login",
+      "duracion_ms": 928
+    },
+    {
+      "id": "E2E-07",
+      "estado": "APROBADO",
+      "esperado": "/reporte?ids=123 exige login sin sesion",
+      "obtenido": "Redirigido a https://microplasticosveee.netlify.app/login",
+      "duracion_ms": 1098
+    }
+  ],
+  "totales": {
+    "aprobados": 11,
+    "fallidos": 0,
+    "bloqueados": 0
+  }
+}

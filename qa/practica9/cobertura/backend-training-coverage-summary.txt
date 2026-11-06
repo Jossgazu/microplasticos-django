@@ -1,0 +1,27 @@
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+apps\api\admin.py                           59      0      0      0   100%
+apps\api\apps.py                             4      0      0      0   100%
+apps\api\models.py                         201     21     22      8    85%   19, 22-27, 31, 33, 36, 53, 55, 123, 155, 175, 181, 207, 229, 237, 277, 311
+apps\api\permissions.py                      5      0      0      0   100%
+apps\api\private_media.py                   84      4     20      1    95%   30, 50, 71-72
+apps\api\serializers.py                    396     19     52     17    92%   49, 55, 82, 111, 117->119, 367, 371, 381, 384, 386, 448, 451, 453, 503-504, 510, 557, 569, 580, 612
+apps\api\services\analisis.py               27      2      4      2    87%   19, 48
+apps\api\services\clases_yolo.py            22      3     10      3    81%   35, 48, 52
+apps\api\services\datasets_analisis.py     100      5     26      1    95%   37-38, 59, 67-68
+apps\api\services\entrenamiento.py         129      0     32      0   100%
+apps\api\services\historial.py              33      0      8      0   100%
+apps\api\services\inferencia.py            134      3     38      2    97%   55, 57, 145
+apps\api\services\modelos.py               154     11     50     11    89%   34-40, 100->105, 102, 115, 118-120, 177->181, 192, 211, 232->241, 243->246, 246->249, 274, 276
+apps\api\tasks.py                           35      1      4      1    95%   43
+apps\api\urls.py                             4      0      0      0   100%
+apps\api\views.py                          552    105    106     21    76%   165, 201, 234, 270-272, 304, 308-314, 318-324, 338, 416, 420-426, 430-436, 511-515, 551-552, 584-593, 597, 602, 604, 608, 847, 891-942, 945-953, 985-986, 992, 1005, 1010-1013, 1022-1024, 1030, 1046-1048, 1053, 1056, 1078-1081, 1092-1093, 1119-1120
+core\asgi.py                                 4      4      0      0     0%   10-16
+core\celery.py                               6      0      0      0   100%
+core\health.py                              12      2      0      0    83%   14-15
+core\security.py                            10      0      2      1    92%   15->17
+core\settings.py                            77      0      0      0   100%
+core\urls.py                                 6      0      0      0   100%
+core\wsgi.py                                 4      4      0      0     0%   10-16
+------------------------------------------------------------------------------------
+TOTAL                                     2058    184    374     68    88%

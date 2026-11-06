@@ -14,14 +14,18 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
-from django.views.static import serve
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularRedocView,
     SpectacularSwaggerView,
+)
+
+from apps.api.private_media import (
+    analisis_private_media,
+    dataset_private_media,
+    entrenamiento_private_media,
 )
 
 from .health import healthz
@@ -40,13 +44,20 @@ urlpatterns = [
         SpectacularRedocView.as_view(url_name='schema'),
         name='redoc',
     ),
-    path('api/v1/', include('apps.api.urls')),
-    # Respaldo para plataformas que envían /media/ directamente a Gunicorn.
-    # Nginx sigue siendo la opción recomendada para el despliegue configurado.
     path(
-        'media/<path:path>',
-        serve,
-        kwargs={'document_root': settings.MEDIA_ROOT},
-        name='media',
+        'api/v1/private-media/analisis/<int:id_analisis>/<str:tipo>/',
+        analisis_private_media,
+        name='analisis-private-media',
     ),
+    path(
+        'api/v1/private-media/datasets/<int:id_dataset>/archivo/',
+        dataset_private_media,
+        name='dataset-private-media',
+    ),
+    path(
+        'api/v1/private-media/entrenamientos/<int:id_entrenamiento>/modelo/',
+        entrenamiento_private_media,
+        name='entrenamiento-private-media',
+    ),
+    path('api/v1/', include('apps.api.urls')),
 ]
