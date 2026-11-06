@@ -20,7 +20,8 @@ services:
       - backend_media:/app/media
     networks:
       - default
-      - dokploy-network
+      # La API solo debe ser accesible desde nginx en esta red interna.
+      # Evita colisiones del alias genérico 'backend' en dokploy-network.
     depends_on:
       database:
         condition: service_healthy

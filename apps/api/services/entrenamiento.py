@@ -14,6 +14,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from ..models import Entrenamiento
+from .clases_yolo import validar_clases_forma
 
 
 class DatasetInvalidoError(ValueError):
@@ -44,15 +45,20 @@ def validar_checkpoint(archivo) -> None:
 
 
 def comprobar_modelo(ruta: Path) -> None:
-    """El archivo debe poder cargarse como detector YOLO con las clases admitidas."""
+    """Acepta detect y segment YOLO con clases visuales compatibles.
+
+    Los pesos YOLO de segmentación también producen cajas de detección;
+    el reporte usa las cajas para contar y aproximar medidas de forma.
+    """
     from ultralytics import YOLO
 
     modelo = YOLO(str(ruta))
-    if modelo.task != "detect":
-        raise ValueError("Se necesita un modelo de detección YOLO, no de segmentación.")
-    nombres = {str(nombre).lower().strip() for nombre in modelo.names.values()}
-    if nombres != {"fibra", "fragmento"}:
-        raise ValueError("El modelo debe detectar las clases 'fibra' y 'fragmento'.")
+    if modelo.task not in {"detect", "segment"}:
+        raise ValueError(
+            "El modelo YOLO debe ser de detección o segmentación; "
+            f"la tarea declarada es '{modelo.task}'."
+        )
+    validar_clases_forma(modelo.names)
 
 
 def inspeccionar_dataset(archivo) -> int:
@@ -88,14 +94,10 @@ def inspeccionar_dataset(archivo) -> int:
                 raise DatasetInvalidoError("El archivo data.yaml no es válido.") from exc
             if not isinstance(datos, dict) or not datos.get("train") or not datos.get("val") or not datos.get("names"):
                 raise DatasetInvalidoError("data.yaml debe definir train, val y los nombres de clases.")
-            if isinstance(datos["names"], dict):
-                nombres_clase = {str(item).strip().lower() for item in datos["names"].values()}
-            elif isinstance(datos["names"], list):
-                nombres_clase = {str(item).strip().lower() for item in datos["names"]}
-            else:
-                nombres_clase = set()
-            if nombres_clase != {"fibra", "fragmento"}:
-                raise DatasetInvalidoError("El dataset debe utilizar las clases fibra y fragmento.")
+            try:
+                validar_clases_forma(datos["names"])
+            except ValueError as exc:
+                raise DatasetInvalidoError(str(exc)) from exc
             return len(imagenes)
     except zipfile.BadZipFile as exc:
         raise DatasetInvalidoError("El archivo ZIP está dañado.") from exc

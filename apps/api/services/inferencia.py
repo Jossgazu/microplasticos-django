@@ -14,6 +14,8 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
+from .clases_yolo import clase_forma_yolo
+
 
 class ModeloNoDisponibleError(RuntimeError):
     """El modelo no existe, está dañado o no pudo ejecutar la inferencia."""
@@ -165,7 +167,12 @@ class ServicioYOLO:
                 if area_px <= 0 or perimetro_px <= 0:
                     continue
 
-                nombre_clase = str(resultado.names[int(clase_id)]).lower()
+                etiqueta_original = str(resultado.names[int(clase_id)])
+                nombre_clase = clase_forma_yolo(etiqueta_original)
+                if nombre_clase is None:
+                    raise ModeloNoDisponibleError(
+                        f"Etiqueta incompatible con el reporte de formas: {etiqueta_original!r}."
+                    )
                 color, rgb = self._color_dominante(imagen_original, caja)
                 circularidad = min(
                     1.0, 4 * math.pi * area_px / (perimetro_px**2)
