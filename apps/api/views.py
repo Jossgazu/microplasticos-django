@@ -7,11 +7,12 @@ from django.conf import settings
 from django.db.models import Avg, Count, Max, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
 from rest_framework_api.views import StandardAPIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
@@ -25,10 +26,14 @@ from .serializers import (
     AnalisisSerializer,
     AutenticacionSerializer,
     CerrarSesionSerializer,
+    DatasetAnalisisDetalleSerializer,
+    DatasetAnalisisResumenSerializer,
     DatasetSerializer,
     EntrenamientoCreateSerializer,
     EntrenamientoSerializer,
+    ModeloCatalogoSerializer,
     ModeloImportarSerializer,
+    ModeloMetadatosActualizarSerializer,
     MuestraSerializer,
     RegistroSerializer,
     TokenObtainPairSerializer,
@@ -37,9 +42,26 @@ from .serializers import (
     UsuarioSerializer,
 )
 from .services.analisis import ejecutar_analisis
+from .services.datasets_analisis import (
+    ESTADOS_DATASET,
+    datasets_analisis_en_cache,
+    imagenes_dataset,
+    invalidar_datasets_analisis,
+    muestras_con_totales,
+    resumen_dataset,
+    totales_particulas,
+)
 from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
 from .services.historial import historial_en_cache, invalidar_historial
 from .services.inferencia import ModeloNoDisponibleError
+from .services.modelos import (
+    activar_modelo,
+    catalogo_modelos,
+    editar_modelo,
+    modelo_en_uso,
+    modelo_por_id,
+    registrar_modelo_importado,
+)
 from .tasks import procesar_imagen
 
 logger = logging.getLogger(__name__)
@@ -206,6 +228,7 @@ class MuestraListCreateView(StandardAPIView):
         if not serializer.is_valid():
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
         muestra = serializer.save(fk_usuario=request.user)
+        invalidar_datasets_analisis(request.user.pk)
         return self.response(
             MuestraSerializer(muestra).data, status=status.HTTP_201_CREATED
         )
@@ -290,7 +313,10 @@ class AnalisisListCreateView(StandardAPIView):
         try:
             analisis = serializer.save(
                 fk_usuario=request.user,
-                modelo_version=settings.MODEL_VERSION,
+                # Muestra inmediatamente la versión elegida, también mientras
+                # Celery mantiene la imagen en cola; el worker deja luego la
+                # versión realmente utilizada en el registro definitivo.
+                modelo_version=modelo_en_uso()[0]["version"],
                 estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
             )
         except OSError:
@@ -303,6 +329,7 @@ class AnalisisListCreateView(StandardAPIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         invalidar_historial(request.user.pk)
+        invalidar_datasets_analisis(request.user.pk)
         if settings.ANALISIS_ASINCRONO:
             identificador_tarea = str(uuid4())
             analisis.id_tarea = identificador_tarea
@@ -318,6 +345,7 @@ class AnalisisListCreateView(StandardAPIView):
                 analisis.estado = "ERROR"
                 analisis.error_procesamiento = "El servicio de cola no está disponible."
                 analisis.save(update_fields=["estado", "error_procesamiento"])
+                invalidar_datasets_analisis(request.user.pk)
                 return self.error(
                     "El servicio de procesamiento está temporalmente no disponible.",
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -328,26 +356,191 @@ class AnalisisListCreateView(StandardAPIView):
             )
 
         try:
-            ejecutar_analisis(analisis)
+            analisis = ejecutar_analisis(analisis)
         except ModeloNoDisponibleError as exc:
             analisis.estado = "ERROR"
             analisis.error_procesamiento = "No se pudo ejecutar el modelo YOLO."
             analisis.save(update_fields=["estado", "error_procesamiento"])
+            invalidar_datasets_analisis(request.user.pk)
             return self.error(str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except Exception:
             logger.exception("Error persistiendo resultado del análisis %s", analisis.pk)
             analisis.estado = "ERROR"
             analisis.error_procesamiento = "El análisis no pudo completarse."
             analisis.save(update_fields=["estado", "error_procesamiento"])
+            invalidar_datasets_analisis(request.user.pk)
             return self.error(
                 "El servidor no pudo completar el análisis. Consulta los registros.",
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        invalidar_datasets_analisis(request.user.pk)
         return self.response(
             AnalisisSerializer(analisis, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class PaginacionDatasetsAnalisis(PageNumberPagination):
+    """Pagina en SQL sin convertir todo el historial a una lista Python."""
+
+    page_size = 6
+    max_page_size = 100
+    page_size_query_param = "page_size"
+    page_query_param = "page"
+
+    def paginate_queryset(self, queryset, request, view=None):
+        # `p` es el parámetro de la API histórica; `page` es el del nuevo cliente.
+        if "page" not in request.query_params and "p" in request.query_params:
+            self.page_query_param = "p"
+        return super().paginate_queryset(queryset, request, view)
+
+    def get_page_size(self, request):
+        try:
+            solicitado = int(request.query_params.get("page_size", self.page_size))
+        except (ValueError, TypeError):
+            return self.page_size
+        return max(1, min(solicitado, self.max_page_size))
+
+
+class DatasetsAnalisisListView(StandardAPIView):
+    permission_classes = [IsAuthenticated]
+    global_admin = False
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        operation_id="datasets_analisis_list",
+        summary="Listar lotes de imágenes del usuario agrupados por muestra",
+        parameters=[
+            OpenApiParameter("page", int, description="Página; también se acepta p."),
+            OpenApiParameter("page_size", int, description="Entre 1 y 100, por defecto 6."),
+            OpenApiParameter("codigo", str),
+            OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("estado", str, description="Estado agregado del lote."),
+            OpenApiParameter("fecha_desde", str, description="Fecha de colecta YYYY-MM-DD."),
+            OpenApiParameter("fecha_hasta", str, description="Fecha de colecta YYYY-MM-DD."),
+        ],
+        responses=DatasetAnalisisResumenSerializer(many=True),
+    )
+    def get(self, request):
+        estado = request.query_params.get("estado")
+        if estado and estado not in ESTADOS_DATASET:
+            return self.error("Estado de dataset inválido.", status=status.HTTP_400_BAD_REQUEST)
+
+        fechas = {}
+        for nombre, operador in (("fecha_desde", "gte"), ("fecha_hasta", "lte")):
+            valor = request.query_params.get(nombre)
+            if valor:
+                try:
+                    fecha = parse_date(valor)
+                except ValueError:
+                    fecha = None
+                if fecha is None:
+                    return self.error(
+                        f"{nombre} inválida. Use el formato YYYY-MM-DD.",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                fechas[f"fecha_colecta__{operador}"] = fecha
+
+        usuario = request.query_params.get("usuario")
+        if usuario and self.global_admin and not usuario.isdecimal():
+            return self.error("usuario debe ser un ID numérico.", status=status.HTTP_400_BAD_REQUEST)
+
+        def calcular():
+            muestras = muestras_con_totales(global_admin=self.global_admin, usuario=request.user)
+            if request.query_params.get("codigo"):
+                muestras = muestras.filter(codigo__icontains=request.query_params["codigo"])
+            if request.query_params.get("punto_monitoreo"):
+                muestras = muestras.filter(
+                    punto_monitoreo__icontains=request.query_params["punto_monitoreo"]
+                )
+            if fechas:
+                muestras = muestras.filter(**fechas)
+            if estado:
+                muestras = muestras.filter(estado_dataset=estado)
+            if usuario and self.global_admin:
+                muestras = muestras.filter(fk_usuario_id=int(usuario))
+
+            paginator = PaginacionDatasetsAnalisis()
+            pagina = paginator.paginate_queryset(muestras, request, view=self)
+            totales = totales_particulas(pagina)
+            return {
+                "count": paginator.page.paginator.count,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+                "results": [
+                    resumen_dataset(muestra, request, totales.get(muestra.pk, 0))
+                    for muestra in pagina
+                ],
+            }
+
+        datos = datasets_analisis_en_cache(
+            request, global_admin=self.global_admin, calcular=calcular
+        )
+        return Response({"success": True, "status": 200, **datos})
+
+
+class DatasetsAnalisisDetailView(StandardAPIView):
+    permission_classes = [IsAuthenticated]
+    global_admin = False
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        operation_id="datasets_analisis_detail",
+        summary="Ver imágenes y totales de una muestra sin cargar cada partícula",
+        responses={200: DatasetAnalisisDetalleSerializer, 404: None},
+    )
+    def get(self, request, pk):
+        def calcular():
+            muestra = get_object_or_404(
+                muestras_con_totales(global_admin=self.global_admin, usuario=request.user),
+                pk=pk,
+            )
+            totales = totales_particulas([muestra])
+            datos = resumen_dataset(muestra, request, totales.get(pk, 0))
+            datos["analisis"] = imagenes_dataset(muestra, request)
+            return datos
+
+        datos = datasets_analisis_en_cache(
+            request, global_admin=self.global_admin, calcular=calcular
+        )
+        return self.response(datos)
+
+
+class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
+    permission_classes = [IsAuthenticated, EsAdministrador]
+    global_admin = True
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_list",
+        summary="Todos los lotes de imágenes de los usuarios",
+        parameters=[
+            OpenApiParameter("page", int),
+            OpenApiParameter("page_size", int),
+            OpenApiParameter("codigo", str),
+            OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("estado", str),
+            OpenApiParameter("usuario", int, description="Filtrar por ID del dueño."),
+        ],
+        responses=DatasetAnalisisResumenSerializer(many=True),
+    )
+    def get(self, request):
+        return super().get(request)
+
+
+class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
+    permission_classes = [IsAuthenticated, EsAdministrador]
+    global_admin = True
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_detail",
+        summary="Ver imágenes de cualquier usuario por ID de muestra",
+        responses={200: DatasetAnalisisDetalleSerializer, 404: None},
+    )
+    def get(self, request, pk):
+        return super().get(request, pk)
 
 
 class AnalisisDetailView(StandardAPIView):
@@ -707,21 +900,75 @@ class ModeloImportarView(StandardAPIView):
         serializer = ModeloImportarSerializer(data=request.data)
         if not serializer.is_valid():
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
-        entrenamiento = Entrenamiento.objects.create(
-            fk_usuario=request.user,
-            fk_dataset=None,
-            origen="IMPORTADO",
-            version=serializer.validated_data["version"],
-            estado="COMPLETADO",
-            epocas_totales=0,
-            epoca_actual=0,
-            ruta_modelo=serializer.validated_data["archivo"],
-            fecha_fin=timezone.now(),
-        )
+        try:
+            entrenamiento = registrar_modelo_importado(
+                usuario=request.user,
+                archivo=serializer.validated_data["archivo"],
+                nombre=serializer.validated_data.get(
+                    "nombre", f"Modelo {serializer.validated_data['version']}"
+                ),
+                version=serializer.validated_data["version"],
+            )
+        except ValueError as exc:
+            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
         return self.response(
             EntrenamientoSerializer(entrenamiento, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ModelosCatalogoView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(
+        tags=["Administración", "Modelos de inferencia"],
+        operation_id="admin_modelos_catalogo",
+        summary="Catálogo de modelos YOLO ya entrenados (predeterminado y checkpoints .pt)",
+        responses={200: ModeloCatalogoSerializer(many=True)},
+    )
+    def get(self, request):
+        return self.response(catalogo_modelos())
+
+
+class ModeloCatalogoDetalleView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(
+        tags=["Administración", "Modelos de inferencia"],
+        operation_id="admin_modelo_editar",
+        summary="Cambiar nombre o versión sin alterar el archivo de pesos ni el historial",
+        request=ModeloMetadatosActualizarSerializer,
+        responses={200: ModeloCatalogoSerializer, 400: None, 404: None},
+    )
+    def patch(self, request, modelo_id):
+        # Valida el ID incluso si el JSON es incorrecto; retorna 404 en esos casos.
+        modelo_por_id(modelo_id)
+        serializer = ModeloMetadatosActualizarSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
+        try:
+            resultado = editar_modelo(modelo_id, serializer.validated_data)
+        except ValueError as exc:
+            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
+        return self.response(resultado)
+
+
+class ModeloCatalogoActivarView(StandardAPIView):
+    permission_classes = [EsAdministrador]
+
+    @extend_schema(
+        tags=["Administración", "Modelos de inferencia"],
+        operation_id="admin_modelo_activar",
+        summary="Seleccionar un checkpoint para los próximos análisis de Celery",
+        request=None,
+        responses={200: ModeloCatalogoSerializer, 400: None, 404: None},
+    )
+    def post(self, request, modelo_id):
+        try:
+            resultado = activar_modelo(modelo_id)
+        except ValueError as exc:
+            return self.error(str(exc), status=status.HTTP_400_BAD_REQUEST)
+        return self.response(resultado)
 
 
 class ModeloActualView(StandardAPIView):
@@ -729,14 +976,17 @@ class ModeloActualView(StandardAPIView):
 
     @extend_schema(tags=["Administración"], responses={200: None})
     def get(self, request):
-        activo = Entrenamiento.objects.filter(activo=True).first()
+        info, activo = modelo_en_uso()
         return self.response({
-            "version": activo.version if activo else settings.MODEL_VERSION,
+            "id": info["id"],
+            "nombre": info["nombre"],
+            "disponible": info["disponible"],
+            "version": info["version"],
             "ruta": activo.ruta_modelo.name if activo else str(settings.MODEL_PATH),
             "imagen_size": settings.MODEL_IMAGE_SIZE,
             "confianza": settings.MODEL_CONFIDENCE,
             "um_por_pixel": settings.UM_POR_PIXEL,
             "entrenamiento_activo": activo.pk if activo else None,
             "metricas": activo.metricas if activo else {},
-            "origen": activo.origen if activo else "PREDETERMINADO",
+            "origen": info["origen"],
         })

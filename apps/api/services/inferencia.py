@@ -41,20 +41,17 @@ class ServicioYOLO:
 
     @staticmethod
     def _checkpoint_activo():
-        from ..models import Entrenamiento
+        from .modelos import checkpoint_activo
 
-        activo = Entrenamiento.objects.filter(activo=True).order_by("-fecha_inicio").first()
-        if activo and activo.ruta_modelo:
-            return Path(activo.ruta_modelo.path), activo.version, f"activado:{activo.pk}", ""
-        return Path(settings.MODEL_PATH), settings.MODEL_VERSION, "predeterminado", settings.MODEL_SHA256.strip().lower()
+        return checkpoint_activo()
 
     def _cargar(self):
         ruta, version, firma, huella_esperada = self._checkpoint_activo()
-        if self._modelo is not None and self._firma_checkpoint == firma:
+        if self._modelo is not None and self._firma_checkpoint == firma and self._version == version:
             return self._modelo
 
         with self._carga_lock:
-            if self._modelo is not None and self._firma_checkpoint == firma:
+            if self._modelo is not None and self._firma_checkpoint == firma and self._version == version:
                 return self._modelo
             if not ruta.is_absolute():
                 ruta = Path(settings.BASE_DIR) / ruta
@@ -125,11 +122,15 @@ class ServicioYOLO:
         return "MAGENTA", rgb
 
     def analizar(self, ruta_imagen: str | Path) -> dict[str, Any]:
-        modelo = self._cargar()
         ruta = Path(ruta_imagen)
 
         try:
             with self._inferencia_lock:
+                # Mantiene el checkpoint y su versión juntos durante predict;
+                # recargar() espera a que termine una inferencia en curso.
+                modelo = self._cargar()
+                version_usada = self._version
+                huella_usada = self._huella
                 resultados = modelo.predict(
                     source=str(ruta),
                     conf=settings.MODEL_CONFIDENCE,
@@ -212,8 +213,8 @@ class ServicioYOLO:
             "detecciones": detecciones,
             "resumen": resumen,
             "imagen_anotada": imagen_anotada.getvalue(),
-            "modelo_version": self._version or settings.MODEL_VERSION,
-            "modelo_sha256": self._huella,
+            "modelo_version": version_usada or settings.MODEL_VERSION,
+            "modelo_sha256": huella_usada,
         }
 
 

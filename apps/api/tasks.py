@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from .models import Analisis
 from .services.analisis import ejecutar_analisis
+from .services.datasets_analisis import invalidar_datasets_analisis
 from .services.historial import invalidar_historial
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ def procesar_imagen(self, id_analisis: int) -> dict:
             fecha_fin_procesamiento=None,
         )
         invalidar_historial(analisis.fk_usuario_id)
+        invalidar_datasets_analisis(analisis.fk_usuario_id)
         analisis.refresh_from_db()
         try:
             ejecutar_analisis(analisis)
@@ -45,12 +47,14 @@ def procesar_imagen(self, id_analisis: int) -> dict:
                 error_procesamiento="La imagen no pudo procesarse después de los reintentos.",
             )
             invalidar_historial(analisis.fk_usuario_id)
+            invalidar_datasets_analisis(analisis.fk_usuario_id)
             return {"id_analisis": id_analisis, "estado": "ERROR"}
 
         Analisis.objects.filter(pk=id_analisis).update(
             fecha_fin_procesamiento=timezone.now(),
         )
         invalidar_historial(analisis.fk_usuario_id)
+        invalidar_datasets_analisis(analisis.fk_usuario_id)
         return {"id_analisis": id_analisis, "estado": "COMPLETADO"}
     finally:
         close_old_connections()

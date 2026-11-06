@@ -150,6 +150,69 @@ class MuestraResumenSerializer(serializers.ModelSerializer):
         fields = ("id_muestra", "codigo", "punto_monitoreo", "fecha_colecta")
 
 
+class DatasetAnalisisUsuarioSerializer(serializers.Serializer):
+    id_usuario = serializers.IntegerField()
+    username = serializers.CharField()
+    nombre_completo = serializers.CharField()
+    email = serializers.EmailField()
+
+
+class DatasetAnalisisEstadosSerializer(serializers.Serializer):
+    EN_COLA = serializers.IntegerField()
+    EN_PROCESO = serializers.IntegerField()
+    COMPLETADO = serializers.IntegerField()
+    ERROR = serializers.IntegerField()
+
+
+class DatasetAnalisisImagenRecienteSerializer(serializers.Serializer):
+    id_analisis = serializers.IntegerField()
+    estado = serializers.CharField()
+    fecha_analisis = serializers.DateTimeField()
+    ruta_imagen_original = serializers.URLField(allow_null=True)
+    ruta_imagen_segmentada = serializers.URLField(allow_null=True)
+
+
+class DatasetAnalisisResumenSerializer(serializers.Serializer):
+    """Dataset de análisis = Muestra, diferente del Dataset ZIP de entrenamiento."""
+
+    id_muestra = serializers.IntegerField()
+    codigo = serializers.CharField()
+    punto_monitoreo = serializers.CharField()
+    latitud = serializers.DecimalField(max_digits=9, decimal_places=6, allow_null=True)
+    longitud = serializers.DecimalField(max_digits=9, decimal_places=6, allow_null=True)
+    fecha_colecta = serializers.DateField()
+    observaciones = serializers.CharField(allow_blank=True, allow_null=True)
+    fecha_registro = serializers.DateTimeField()
+    total_imagenes = serializers.IntegerField()
+    total_analisis = serializers.IntegerField()
+    total_particulas = serializers.IntegerField()
+    estado = serializers.CharField()
+    estados = DatasetAnalisisEstadosSerializer()
+    ultima_fecha = serializers.DateTimeField(allow_null=True)
+    preview_url = serializers.URLField(allow_null=True)
+    imagen_reciente = DatasetAnalisisImagenRecienteSerializer(allow_null=True)
+    usuario = DatasetAnalisisUsuarioSerializer()
+
+
+class DatasetAnalisisImagenSerializer(serializers.Serializer):
+    id_analisis = serializers.IntegerField()
+    estado = serializers.CharField()
+    modelo_version = serializers.CharField()
+    canal_led = serializers.CharField()
+    fecha_analisis = serializers.DateTimeField()
+    fecha_inicio_procesamiento = serializers.DateTimeField(allow_null=True)
+    fecha_fin_procesamiento = serializers.DateTimeField(allow_null=True)
+    tiempo_procesamiento_s = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
+    error_procesamiento = serializers.CharField(allow_blank=True)
+    total_particulas = serializers.IntegerField()
+    ruta_imagen_original = serializers.URLField(allow_null=True)
+    ruta_imagen_segmentada = serializers.URLField(allow_null=True)
+
+
+class DatasetAnalisisDetalleSerializer(DatasetAnalisisResumenSerializer):
+    analisis = DatasetAnalisisImagenSerializer(many=True)
+
+
 class ParticulaSerializer(serializers.ModelSerializer):
     area_um2 = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.01")
@@ -430,6 +493,7 @@ class DatasetSerializer(serializers.ModelSerializer):
 
 
 class EntrenamientoSerializer(serializers.ModelSerializer):
+    nombre = serializers.SerializerMethodField()
     dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True, allow_null=True)
     dataset_nombre = serializers.CharField(source="fk_dataset.nombre", read_only=True, allow_null=True)
     dataset_version = serializers.CharField(source="fk_dataset.version", read_only=True, allow_null=True)
@@ -439,12 +503,16 @@ class EntrenamientoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Entrenamiento
         fields = (
-            "id_entrenamiento", "dataset", "dataset_nombre", "dataset_version",
+            "id_entrenamiento", "nombre", "dataset", "dataset_nombre", "dataset_version",
             "dataset_imagenes", "version", "origen", "estado", "epocas_totales",
             "epoca_actual", "metricas", "modelo_url", "error", "activo",
             "fecha_inicio", "fecha_fin",
         )
         read_only_fields = fields
+
+    @extend_schema_field(serializers.CharField)
+    def get_nombre(self, obj):
+        return obj.nombre or f"Modelo {obj.version}"
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_modelo_url(self, obj):
@@ -465,6 +533,7 @@ class EntrenamientoCreateSerializer(serializers.Serializer):
 
 
 class ModeloImportarSerializer(serializers.Serializer):
+    nombre = serializers.CharField(max_length=80, required=False, trim_whitespace=True)
     version = serializers.CharField(max_length=30)
     archivo = serializers.FileField()
 
@@ -474,7 +543,16 @@ class ModeloImportarSerializer(serializers.Serializer):
             raise serializers.ValidationError("Usa una versión con letras, números, guiones o puntos.")
         if Entrenamiento.objects.filter(version__iexact=version).exists():
             raise serializers.ValidationError("Ya existe un modelo con esa versión.")
+        from .services.modelos import configuracion_actual, version_predeterminada
+
+        if version.casefold() == version_predeterminada(configuracion_actual()).casefold():
+            raise serializers.ValidationError("Esa versión ya pertenece al modelo predeterminado.")
         return version
+
+    def validate_nombre(self, nombre):
+        if not nombre:
+            raise serializers.ValidationError("El nombre del modelo es obligatorio.")
+        return nombre
 
     def validate_archivo(self, archivo):
         from .services.entrenamiento import validar_checkpoint
@@ -483,3 +561,37 @@ class ModeloImportarSerializer(serializers.Serializer):
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
         return archivo
+
+
+class ModeloCatalogoSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    nombre = serializers.CharField()
+    version = serializers.CharField()
+    origen = serializers.CharField()
+    activo = serializers.BooleanField()
+    disponible = serializers.BooleanField()
+    archivo = serializers.CharField()
+    id_entrenamiento = serializers.IntegerField(allow_null=True)
+    dataset = serializers.IntegerField(allow_null=True)
+    estado = serializers.CharField()
+    fecha_creacion = serializers.DateTimeField(allow_null=True)
+
+
+class ModeloMetadatosActualizarSerializer(serializers.Serializer):
+    nombre = serializers.CharField(max_length=80, required=False, trim_whitespace=True)
+    version = serializers.CharField(max_length=30, required=False, trim_whitespace=True)
+
+    def validate_nombre(self, valor):
+        if not valor.strip():
+            raise serializers.ValidationError("El nombre no puede estar vacío.")
+        return valor
+
+    def validate_version(self, valor):
+        if not valor or any(not (car.isalnum() or car in "-_.") for car in valor):
+            raise serializers.ValidationError("Usa una versión con letras, números, guiones o puntos.")
+        return valor
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Indica al menos nombre o versión.")
+        return attrs

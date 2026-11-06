@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.contrib.auth.models import (
     AbstractBaseUser,
     BaseUserManager,
@@ -130,6 +132,8 @@ class Entrenamiento(models.Model):
                                    related_name='entrenamientos', null=True, blank=True)
     fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
                                    related_name='entrenamientos')
+    # Un checkpoint importado ya está entrenado: este registro solo lo cataloga.
+    nombre = models.CharField(max_length=80, blank=True, default='')
     version = models.CharField(max_length=30)
     estado = models.CharField(max_length=15, choices=ESTADOS, default='EN_COLA')
     origen = models.CharField(max_length=12, choices=ORIGENES, default='ENTRENADO')
@@ -148,6 +152,26 @@ class Entrenamiento(models.Model):
 
     def __str__(self):
         return f"{self.version} ({self.estado})"
+
+
+class ConfiguracionModelos(models.Model):
+    """Singleton persistente para el modelo del sistema y su selección global.
+
+    El archivo del predeterminado sigue siendo el de settings.MODEL_PATH. Solo
+    sus metadatos y la selección se guardan en PostgreSQL.
+    """
+
+    id_configuracion = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    nombre_predeterminado = models.CharField(max_length=80, blank=True, default='')
+    version_predeterminada = models.CharField(max_length=30, blank=True, default='')
+    predeterminado_activo = models.BooleanField(default=True)
+    revision = models.UUIDField(default=uuid4, editable=False)
+
+    class Meta:
+        db_table = 'CONFIGURACION_MODELOS'
+
+    def __str__(self):
+        return 'Configuración del catálogo YOLO'
 
 
 # ---------- 4. IMAGEN ----------

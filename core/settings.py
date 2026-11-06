@@ -217,6 +217,7 @@ CELERY_TASK_ROUTES = {'apps.api.tasks.procesar_imagen': {'queue': 'analisis'}}
 # Redis DB 2 acelera la consulta repetida del historial. PostgreSQL sigue
 # siendo la fuente de verdad, por lo que el caché se puede vaciar sin pérdida.
 HISTORIAL_CACHE_SEGUNDOS = env.int('HISTORIAL_CACHE_SEGUNDOS', default=20)
+DATASETS_ANALISIS_CACHE_SEGUNDOS = env.int('DATASETS_ANALISIS_CACHE_SEGUNDOS', default=20)
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',

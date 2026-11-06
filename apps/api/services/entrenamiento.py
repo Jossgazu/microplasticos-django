@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 from django.conf import settings
 from django.core.files import File
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections
 from django.utils import timezone
 
 from ..models import Entrenamiento
@@ -185,20 +185,8 @@ def iniciar_entrenamiento(entrenamiento: Entrenamiento) -> None:
 
 
 def activar_entrenamiento(entrenamiento: Entrenamiento) -> None:
-    if entrenamiento.estado != "COMPLETADO" or not entrenamiento.ruta_modelo:
-        raise ValueError("Solo se puede activar un entrenamiento completado con pesos disponibles.")
-    try:
-        comprobar_modelo(Path(entrenamiento.ruta_modelo.path))
-    except (OSError, RuntimeError, ImportError) as exc:
-        raise ValueError("No se pudo abrir el modelo; comprueba que es compatible con YOLO11.") from exc
+    # Alias histórico: usa la misma transacción y selección que el catálogo.
+    from .modelos import activar_modelo
 
-    # La selección queda en PostgreSQL, no solo en la memoria del worker.
-    # El archivo queda en el volumen de medios y sobrevive a los despliegues.
-    with transaction.atomic():
-        Entrenamiento.objects.filter(activo=True).update(activo=False)
-        Entrenamiento.objects.filter(pk=entrenamiento.pk).update(activo=True)
+    activar_modelo(f"importado-{entrenamiento.pk}")
     entrenamiento.activo = True
-
-    from .inferencia import servicio_yolo
-
-    servicio_yolo.recargar()

@@ -10,7 +10,7 @@ API REST en Django para registrar muestras, analizar imágenes microscópicas co
 - Validación de imágenes JPEG, PNG y WebP de hasta 10 MB.
 - Inferencia real con `modelos/best.pt`, imagen anotada y partículas persistidas.
 - Reportes agregados y exportación CSV.
-- Administración de usuarios, datasets YOLO en ZIP, reentrenamiento persistente y activación de pesos.
+- Administración de usuarios y catálogo de modelos YOLO preentrenados: incluye el predeterminado y permite importar otros `.pt`, renombrarlos, versionarlos y activar cualquiera sin entrenar en el servidor.
 - Frontend React conectado a todos estos flujos, sin datos simulados.
 - OpenAPI 3, Swagger UI y ReDoc.
 
@@ -133,6 +133,8 @@ En Swagger, pulsa **Authorize** e introduce `Bearer <access>` para consumir los 
 | GET | `/api/v1/auth/perfil/` | Devuelve el usuario autenticado. |
 | POST | `/api/v1/auth/cerrar-sesion/` | Invalida el token de refresco. |
 | GET/POST | `/api/v1/muestras/` | Lista o registra muestras. |
+| GET | `/api/v1/datasets-analisis/` | Lista paginada de datasets de análisis del usuario; un dataset agrupa sus imágenes por muestra. |
+| GET | `/api/v1/datasets-analisis/{id}/` | Detalle de un dataset con imágenes originales/anotadas y estados individuales. |
 | GET/POST | `/api/v1/analisis/` | Consulta el historial o ejecuta un análisis multipart. |
 | GET | `/api/v1/analisis/{id}/` | Devuelve detalle, resumen y partículas. |
 | GET | `/api/v1/analisis/{id}/reporte/` | Devuelve el reporte consolidado. |
@@ -140,12 +142,44 @@ En Swagger, pulsa **Authorize** e introduce `Bearer <access>` para consumir los 
 | GET/POST | `/api/v1/admin/usuarios/` | Lista o crea cuentas; requiere rol administrador. |
 | PATCH | `/api/v1/admin/usuarios/{id}/` | Edita rol, nombre o estado de una cuenta. |
 | GET/POST | `/api/v1/admin/datasets/` | Lista o registra datasets YOLO en ZIP. |
+| GET | `/api/v1/admin/modelos/` | Catálogo global de modelos YOLO listos para inferencia, incluido `predeterminado`. |
+| PATCH | `/api/v1/admin/modelos/{modelo_id}/` | Edita nombre y versión sin cambiar el checkpoint ni los análisis anteriores. |
+| POST | `/api/v1/admin/modelos/{modelo_id}/activar/` | Selecciona el modelo para las próximas inferencias. |
+| POST | `/api/v1/admin/modelos/importar/` | Guarda un modelo `.pt` ya entrenado, con `nombre` opcional y `version`. No requiere datos de entrenamiento. |
+| GET | `/api/v1/admin/datasets-analisis/` | Lista todos los datasets de análisis de todos los usuarios (solo administrador). |
+| GET | `/api/v1/admin/datasets-analisis/{id}/` | Abre imágenes de un dataset de cualquier usuario (solo administrador). |
 | GET/POST | `/api/v1/admin/entrenamientos/` | Consulta o lanza trabajos de reentrenamiento. |
 | GET | `/api/v1/admin/entrenamientos/{id}/` | Consulta progreso, métricas y errores. |
 | POST | `/api/v1/admin/entrenamientos/{id}/activar/` | Activa los pesos de un entrenamiento completado. |
 | GET | `/api/v1/admin/modelo/` | Devuelve la configuración del modelo activo. |
 
-Las respuestas de la API usan el envoltorio `{success, status, results}`; los listados también incluyen `count`, `next` y `previous`.
+Las respuestas de la API usan el envoltorio `{success, status, results}`; los listados también incluyen `count`, `next` y `previous`. Los listados de datasets de análisis admiten `page` (o `p`), `page_size` (por defecto 6, máximo 100), `codigo`, `punto_monitoreo`, `estado`, `fecha_desde`, `fecha_hasta` y, únicamente en administración, `usuario`.
+
+**Catálogo de modelos listos para inferencia:** el checkpoint predeterminado se incorpora a la imagen Docker como `/app/modelos/best.pt` y se identifica mediante el ID `predeterminado`; los archivos importados mediante la web se almacenan en el volumen `/app/media/modelos/entrenados/` y se identifican mediante `importado-{id_entrenamiento}`. El catálogo los muestra y señala cuándo falta algún archivo. `GET /api/v1/admin/modelos/` informa `disponible`, `activo`, `nombre`, `version` y `origen`. Se pueden editar y seleccionar sin enviar imágenes etiquetadas, épocas ni ZIP de entrenamiento. Los endpoints anteriores de entrenamiento permanecen disponibles por compatibilidad, pero la nueva interfaz no los utiliza. Al modificar el nombre o la versión no se reescriben los informes históricos.
+
+El catálogo añade una migración **`0009_configuracionmodelos_entrenamiento_nombre`**: guarda el nombre de cada importado y una configuración singleton para el nombre, la versión y la selección del modelo base. **La migración conserva como activo el modelo importado que ya estaba seleccionado**, sin borrar checkpoints ni archivos multimedia. Los workers Celery consultan esta selección en PostgreSQL y recargan los pesos al cambiar el modelo o su versión.
+
+**Datasets de análisis y entrenamiento son diferentes:** cada registro existente de `Muestra` es el agrupador lógico de hasta 20 análisis/imágenes y se conserva sin migración; `Dataset` continúa representando un ZIP utilizado para entrenar YOLO. El resumen de datasets agrega estados y partículas en PostgreSQL sin descargar todos los análisis; su detalle devuelve las rutas de cada imagen anotada. Django usa Redis (DB 2, configurable mediante `REDIS_CACHE_URL`) para cachear estas consultas durante `DATASETS_ANALISIS_CACHE_SEGUNDOS` (20 segundos por defecto), con claves aisladas por usuario y administración. La caché se invalida al crear una muestra, subir imágenes y cambiar estados de Celery; si Redis no responde a la consulta de caché, los datos se recuperan desde PostgreSQL. React utiliza **TanStack Query** para deduplicación, caché de respuestas e invalidación y conserva Zustand para compatibilidad con estado del cliente.
+
+**Producción:** publicar primero los cambios del repositorio backend y reconstruir/reiniciar `backend` y `celery_worker` en Dokploy conservando los volúmenes `backend_media`, `postgres_data` y `redis_data`; posteriormente publicar el repositorio `frontend` (independiente) para el build de Netlify. Verificar con un usuario y un administrador los listados y las rutas `/media/` de cada imagen. La agrupación de imágenes no necesita migración, **pero el nuevo catálogo de modelos SÍ exige aplicar la migración 0009**.
+
+### Verificar los dos modelos en el VPS tras actualizar
+
+Desde el directorio real del despliegue de Docker Compose en Dokploy, sin ejecutar `down -v`:
+
+```bash
+docker compose up -d --build backend celery_worker nginx
+docker compose exec -T backend /app/.venv/bin/python manage.py showmigrations api
+docker compose exec -T backend /app/.venv/bin/python manage.py shell -c "from apps.api.services.modelos import catalogo_modelos; print([(m['id'], m['nombre'], m['version'], m['activo'], m['disponible']) for m in catalogo_modelos()])"
+docker compose exec -T backend ls -lh /app/modelos/best.pt
+docker compose exec -T backend ls -lh /app/media/modelos/entrenados/
+docker compose exec -T celery_worker ls -lh /app/modelos/best.pt
+docker compose exec -T celery_worker ls -lh /app/media/modelos/entrenados/
+```
+
+Tras el reinicio del backend, `showmigrations api` debe incluir `[X] 0009_configuracionmodelos_entrenamiento_nombre`. El catálogo debería listar `predeterminado` y `importado-<id>`, con `disponible=True` cuando sus archivos estén accesibles. Se listan también registros de modelos históricos completados que posean pesos. Los comandos muestran metadatos del catálogo y nombres de archivos, no contraseñas. **La presencia de los dos archivos en el VPS solo puede certificarse ejecutando esta comprobación allí**.
+
+En Netlify, publicar la aplicación React con `npm run build` y la regla `frontend/public/_redirects` (`/* /index.html 200`) para que los enlaces profundos `/panel`, `/historial`, `/reporte?ids=...`, `/admin/usuarios`, `/admin/datasets-analisis` y `/admin/modelos` funcionen después de recargar la página. El frontend usa **TanStack Router** para navegación real y TanStack Query para las consultas paginadas de datasets.
 
 ### Registro
 
@@ -174,7 +208,7 @@ Petición `multipart/form-data`:
 - `imagen`: archivo JPEG, PNG o WebP.
 - `canal_led`: opcional; por defecto `BLANCO`.
 
-El procesamiento es síncrono. Una respuesta 201 contiene el análisis en estado `COMPLETADO`, sus partículas, el resumen y las URL de las imágenes.
+Con `ANALISIS_ASINCRONO=true`, el análisis se encola en Celery y puede responder HTTP 202 con estado `EN_COLA`; el cliente consulta `/api/v1/analisis/{id}/` hasta recibir `COMPLETADO` o `ERROR`. En modo síncrono, una respuesta 201 contiene el resultado y las URL de las imágenes.
 
 ## Configuración del modelo
 

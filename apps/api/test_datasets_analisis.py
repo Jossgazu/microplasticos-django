@@ -1,0 +1,306 @@
+"""Contratos, aislamiento, paginación y caché de los lotes por Muestra."""
+
+import tempfile
+from datetime import date
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from rest_framework import status
+
+from .models import Analisis, Muestra, Particula, Usuario
+from .services.datasets_analisis import invalidar_datasets_analisis
+from .tasks import procesar_imagen
+from .tests import APIBaseTestCase, imagen_prueba
+
+
+class DatasetsAnalisisTests(APIBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(user=self.usuario)
+
+    def crear_imagen(self, muestra=None, *, estado="COMPLETADO", indice=1, segmentada=True):
+        muestra = muestra or self.muestra
+        return Analisis.objects.create(
+            fk_usuario=muestra.fk_usuario,
+            fk_muestra=muestra,
+            modelo_version="v1",
+            canal_led="BLANCO",
+            ruta_imagen_original=f"analisis/originales/{muestra.pk}-{indice}.png",
+            ruta_imagen_segmentada=(
+                f"analisis/segmentadas/{muestra.pk}-{indice}.png" if segmentada else None
+            ),
+            estado=estado,
+        )
+
+    def crear_particula(self, analisis):
+        return Particula.objects.create(
+            fk_analisis=analisis,
+            area_um2=100,
+            perimetro_um=40,
+            circularidad=0.8,
+            convexidad=1,
+            clase_n1="PLASTICO",
+            clase_n3="AZUL",
+            clase_n4="FIBRA",
+            confianza_n4=0.9,
+        )
+
+    def test_listado_y_detalle_representan_lote_con_dos_imagenes(self):
+        primera = self.crear_imagen(indice=1)
+        self.crear_particula(primera)
+        self.crear_particula(primera)
+        segunda = self.crear_imagen(estado="ERROR", indice=2, segmentada=False)
+
+        respuesta = self.client.get("/api/v1/datasets-analisis/")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 1)
+        lote = respuesta.data["results"][0]
+        self.assertEqual(lote["id_muestra"], self.muestra.pk)
+        self.assertEqual(lote["total_imagenes"], 2)
+        self.assertEqual(lote["total_analisis"], 2)
+        self.assertEqual(lote["total_particulas"], 2)
+        self.assertEqual(
+            lote["estados"],
+            {"EN_COLA": 0, "EN_PROCESO": 0, "COMPLETADO": 1, "ERROR": 1},
+        )
+        self.assertEqual(lote["estado"], "PARCIAL")
+        self.assertEqual(lote["imagen_reciente"]["id_analisis"], segunda.pk)
+        self.assertEqual(
+            lote["preview_url"],
+            f"http://testserver/media/analisis/originales/{self.muestra.pk}-2.png",
+        )
+
+        detalle = self.client.get(f"/api/v1/datasets-analisis/{self.muestra.pk}/")
+        self.assertEqual(detalle.status_code, status.HTTP_200_OK)
+        imagenes = detalle.data["results"]["analisis"]
+        self.assertEqual(len(imagenes), 2)
+        self.assertEqual(imagenes[0]["id_analisis"], segunda.pk)
+        self.assertEqual(imagenes[1]["total_particulas"], 2)
+        self.assertEqual(
+            imagenes[1]["ruta_imagen_segmentada"],
+            f"http://testserver/media/analisis/segmentadas/{self.muestra.pk}-1.png",
+        )
+
+    def test_usuario_no_puede_ver_lotes_de_otros_y_admin_ve_todos(self):
+        otro = Usuario.objects.create_user(
+            username="otro-datasets",
+            email="otro-datasets@example.com",
+            password="ClaveSegura2026!",
+            nombres="Ana",
+            apellidos="López",
+            fk_rol=self.rol,
+        )
+        ajena = Muestra.objects.create(
+            fk_usuario=otro,
+            codigo="PRIVADA-DATASET",
+            punto_monitoreo="Otro laboratorio",
+            fecha_colecta=date(2026, 11, 1),
+        )
+        self.crear_imagen(ajena)
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
+        self.assertEqual(
+            self.client.get(f"/api/v1/datasets-analisis/{ajena.pk}/").status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/admin/datasets-analisis/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        admin = Usuario.objects.create_superuser(
+            username="admin-datasets",
+            email="admin-datasets@example.com",
+            password="ClaveSegura2026!",
+            nombres="Administrador",
+            apellidos="Pruebas",
+        )
+        self.client.force_authenticate(user=admin)
+        globales = self.client.get("/api/v1/admin/datasets-analisis/")
+        self.assertEqual(globales.status_code, status.HTTP_200_OK)
+        self.assertEqual(globales.data["count"], 2)
+        self.assertEqual(
+            {row["usuario"]["id_usuario"] for row in globales.data["results"]},
+            {otro.pk, self.usuario.pk},
+        )
+        filtradas = self.client.get(f"/api/v1/admin/datasets-analisis/?usuario={otro.pk}")
+        self.assertEqual(filtradas.data["count"], 1)
+        self.assertEqual(filtradas.data["results"][0]["id_muestra"], ajena.pk)
+        detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{ajena.pk}/")
+        self.assertEqual(detalle.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(detalle.data["results"]["analisis"]), 1)
+
+    def test_paginacion_y_filtros_sin_serializar_historial_completo(self):
+        for indice in range(1, 101):
+            muestra = Muestra.objects.create(
+                fk_usuario=self.usuario,
+                codigo=f"LOTE-{indice:03}",
+                punto_monitoreo="Arequipa",
+                fecha_colecta=date(2026, 11, 1),
+            )
+            analisis = self.crear_imagen(muestra, indice=indice)
+            self.crear_particula(analisis)
+
+        with CaptureQueriesContext(connection) as consultas:
+            respuesta = self.client.get("/api/v1/datasets-analisis/?page=1&page_size=100")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 101)
+        self.assertEqual(len(respuesta.data["results"]), 100)
+        self.assertIn("page=2", respuesta.data["next"])
+        self.assertLessEqual(len(consultas), 6, "El listado no debe provocar consultas N+1")
+
+        alias = self.client.get("/api/v1/datasets-analisis/?p=1&page_size=100")
+        self.assertEqual(alias.data["results"], respuesta.data["results"])
+        filtrada = self.client.get("/api/v1/datasets-analisis/?estado=SIN_IMAGENES")
+        self.assertEqual(filtrada.data["count"], 1)
+        invalido = self.client.get("/api/v1/datasets-analisis/?estado=NO_EXISTE")
+        self.assertEqual(invalido.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(
+        DATASETS_ANALISIS_CACHE_SEGUNDOS=30,
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    )
+    def test_cache_invalida_lote_nuevo_para_usuario_y_admin(self):
+        cache.clear()
+        admin = Usuario.objects.create_superuser(
+            username="admin-cache",
+            email="admin-cache@example.com",
+            password="ClaveSegura2026!",
+            nombres="Admin",
+            apellidos="Cache",
+        )
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(self.client.get("/api/v1/admin/datasets-analisis/").data["count"], 1)
+
+        self.client.force_authenticate(user=self.usuario)
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
+        creada = self.client.post(
+            "/api/v1/muestras/",
+            {"codigo": "CACHE-001", "punto_monitoreo": "Arequipa", "fecha_colecta": "2026-11-01"},
+            format="json",
+        )
+        self.assertEqual(creada.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 2)
+
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(self.client.get("/api/v1/admin/datasets-analisis/").data["count"], 2)
+        invalidar_datasets_analisis(self.usuario.pk)
+
+    @override_settings(
+        DATASETS_ANALISIS_CACHE_SEGUNDOS=30,
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    )
+    @patch("apps.api.services.analisis.servicio_yolo.analizar")
+    def test_celery_actualiza_cache_del_dueno_y_admin(self, analizar):
+        cache.clear()
+        analizar.return_value = {
+            "detecciones": [
+                {
+                    "area_um2": 100, "perimetro_um": 40, "circularidad": 0.8,
+                    "convexidad": 1, "confianza": 0.9, "color": "AZUL",
+                    "clase": "fibra", "bbox_xyxy": [1, 2, 10, 20],
+                }
+            ],
+            "imagen_anotada": imagen_prueba().read(),
+            "modelo_version": "v1",
+        }
+        admin = Usuario.objects.create_superuser(
+            username="admin-worker",
+            email="admin-worker@example.com",
+            password="ClaveSegura2026!",
+            nombres="Admin",
+            apellidos="Worker",
+        )
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(
+            self.client.get("/api/v1/admin/datasets-analisis/").data["results"][0]["estado"],
+            "SIN_IMAGENES",
+        )
+
+        with tempfile.TemporaryDirectory() as medio, override_settings(MEDIA_ROOT=medio):
+            analisis = self.crear_imagen(estado="EN_COLA", segmentada=False)
+            invalidar_datasets_analisis(self.usuario.pk)
+            self.client.force_authenticate(user=self.usuario)
+            antes = self.client.get("/api/v1/datasets-analisis/").data["results"][0]
+            self.assertEqual(antes["estado"], "EN_COLA")
+
+            self.client.force_authenticate(user=admin)
+            antes_admin = self.client.get("/api/v1/admin/datasets-analisis/").data["results"][0]
+            self.assertEqual(antes_admin["estado"], "EN_COLA")
+
+            self.assertEqual(procesar_imagen.apply(args=[analisis.pk]).get()["estado"], "COMPLETADO")
+
+            self.client.force_authenticate(user=self.usuario)
+            despues = self.client.get("/api/v1/datasets-analisis/").data["results"][0]
+            self.assertEqual(despues["estado"], "COMPLETADO")
+            self.assertEqual(despues["total_particulas"], 1)
+            self.assertIn("analisis/segmentadas/", despues["preview_url"])
+
+            self.client.force_authenticate(user=admin)
+            despues_admin = self.client.get("/api/v1/admin/datasets-analisis/").data["results"][0]
+            self.assertEqual(despues_admin["estado"], "COMPLETADO")
+
+    @override_settings(
+        DATASETS_ANALISIS_CACHE_SEGUNDOS=30,
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    )
+    @patch("apps.api.services.analisis.servicio_yolo.analizar", side_effect=OSError("Falla YOLO"))
+    def test_celery_error_final_invalida_estado_en_cache(self, _analizar):
+        cache.clear()
+        analisis = self.crear_imagen(estado="EN_COLA", segmentada=False)
+        antes = self.client.get("/api/v1/datasets-analisis/").data["results"][0]
+        self.assertEqual(antes["estado"], "EN_COLA")
+        # En este intento Celery ya agotó los dos reintentos permitidos.
+        self.assertEqual(
+            procesar_imagen.apply(args=[analisis.pk], retries=2).get()["estado"],
+            "ERROR",
+        )
+        despues = self.client.get("/api/v1/datasets-analisis/").data["results"][0]
+        self.assertEqual(despues["estado"], "ERROR")
+        self.assertEqual(despues["estados"]["ERROR"], 1)
+
+    @override_settings(
+        DATASETS_ANALISIS_CACHE_SEGUNDOS=30,
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+        ALLOWED_HOSTS=["testserver", "a.example", "b.example"],
+    )
+    def test_cache_separa_host_para_urls_absolutas_de_imagenes(self):
+        cache.clear()
+        self.crear_imagen()
+        con_host_a = self.client.get(
+            "/api/v1/datasets-analisis/", HTTP_HOST="a.example"
+        ).data["results"][0]
+        con_host_b = self.client.get(
+            "/api/v1/datasets-analisis/", HTTP_HOST="b.example"
+        ).data["results"][0]
+        self.assertTrue(con_host_a["preview_url"].startswith("http://a.example/media/"))
+        self.assertTrue(con_host_b["preview_url"].startswith("http://b.example/media/"))
+
+    @override_settings(DATASETS_ANALISIS_CACHE_SEGUNDOS=30)
+    def test_si_redis_falla_la_consulta_continua(self):
+        with patch(
+            "apps.api.services.datasets_analisis.cache.get",
+            side_effect=ConnectionError("Redis desconectado"),
+        ):
+            respuesta = self.client.get("/api/v1/datasets-analisis/")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 1)
+
+    def test_sin_jwt_retorna_401(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self.client.get("/api/v1/datasets-analisis/").status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_nuevas_rutas_aparecen_en_swagger(self):
+        esquema = self.client.get("/api/schema/", HTTP_ACCEPT="application/json").json()
+        for ruta in (
+            "/api/v1/datasets-analisis/",
+            "/api/v1/datasets-analisis/{id}/",
+            "/api/v1/admin/datasets-analisis/",
+            "/api/v1/admin/datasets-analisis/{id}/",
+        ):
+            self.assertIn(ruta, esquema["paths"])
