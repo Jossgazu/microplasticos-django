@@ -11,7 +11,13 @@ from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    content_negotiation_class,
+    permission_classes,
+)
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.permissions import IsAuthenticated
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
@@ -21,6 +27,19 @@ TIPOS_ARCHIVO = {
     "original": ("ruta_imagen_original", "analisis/originales/"),
     "anotada": ("ruta_imagen_segmentada", "analisis/segmentadas/"),
 }
+
+
+class PrivateFileContentNegotiation(DefaultContentNegotiation):
+    """Evita un 406 por Accept:image/* antes de servir el archivo.
+
+    Las respuestas de éxito son FileResponse/HttpResponse con el Content-Type
+    real del archivo, y no se renderizan con DRF. Las respuestas de error
+    (401/404) permanecen como JSON del renderizador estándar. La negociación
+    no modifica ni omite los controles de autenticación/autorización.
+    """
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        return renderers[0], renderers[0].media_type
 
 
 def _archivo_seguro(archivo, prefijo, extensiones=None):
@@ -86,6 +105,7 @@ def _entregar_archivo(request, archivo, nombre, nombre_descarga, *, adjunto=Fals
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
+@content_negotiation_class(PrivateFileContentNegotiation)
 def analisis_private_media(request, id_analisis: int, tipo: str):
     """GET autenticado; oculta incluso la existencia de archivos ajenos."""
     if tipo not in TIPOS_ARCHIVO:
@@ -117,6 +137,7 @@ def analisis_private_media(request, id_analisis: int, tipo: str):
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
+@content_negotiation_class(PrivateFileContentNegotiation)
 def dataset_private_media(request, id_dataset: int):
     """El ZIP sólo es visible para quien lo subió o un administrador."""
     dataset = Dataset.objects.filter(pk=id_dataset).first()
@@ -138,6 +159,7 @@ def dataset_private_media(request, id_dataset: int):
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
+@content_negotiation_class(PrivateFileContentNegotiation)
 def entrenamiento_private_media(request, id_entrenamiento: int):
     """El checkpoint queda limitado a su propietario y administradores."""
     entrenamiento = Entrenamiento.objects.filter(pk=id_entrenamiento).first()

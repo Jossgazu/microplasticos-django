@@ -71,6 +71,22 @@ class PrivateMediaTests(TestCase):
         self.assertEqual(respuesta.status_code, 401)
         self.assertEqual(respuesta["WWW-Authenticate"], 'Bearer realm="api"')
 
+    def test_accept_image_wildcard_no_bloquea_la_negociacion_ni_permisos(self):
+        # Reproduce exactamente el 406 reportado desde ImagenProtegida.
+        for accept in ("image/*", "image/png", "*/*"):
+            with self.subTest(accept=accept):
+                self._autenticar(self.propietario)
+                respuesta = self.client.get(self._url(), HTTP_ACCEPT=accept)
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertEqual(respuesta["Content-Type"], "image/png")
+                self.assertEqual(b"".join(respuesta.streaming_content), self.original)
+                self._autenticar(self.ajeno)
+                prohibida = self.client.get(self._url(), HTTP_ACCEPT=accept)
+                self.assertEqual(prohibida.status_code, 404)
+                self.client.defaults.pop("HTTP_AUTHORIZATION", None)
+                anonima = self.client.get(self._url(), HTTP_ACCEPT=accept)
+                self.assertEqual(anonima.status_code, 401)
+
     def test_token_invalido_401(self):
         self.client.defaults["HTTP_AUTHORIZATION"] = "Bearer invalido"
         self.assertEqual(self.client.get(self._url()).status_code, 401)
