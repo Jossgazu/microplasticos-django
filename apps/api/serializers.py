@@ -59,6 +59,17 @@ class RegistroSerializer(serializers.Serializer):
         validate_password(valor)
         return valor
 
+    def validate(self, attrs):
+        # Los campos adicionales no deben ignorarse silenciosamente. Esto
+        # evita que un formulario manipulado parezca capaz de asignar roles,
+        # flags de Django o el ID de otro usuario (mass assignment).
+        desconocidos = set(self.initial_data) - set(self.fields)
+        if desconocidos:
+            raise serializers.ValidationError({
+                "campos": f"No se permiten campos adicionales: {', '.join(sorted(desconocidos))}."
+            })
+        return attrs
+
     def create(self, validated_data):
         nombre = validated_data["nombre_completo"]
         nombres, separador, apellidos = nombre.partition(" ")
@@ -106,6 +117,11 @@ class TokenObtainPairSerializer(SimpleJWTTokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        desconocidos = set(self.initial_data) - set(self.fields)
+        if desconocidos:
+            raise serializers.ValidationError({
+                "campos": f"No se permiten campos adicionales: {', '.join(sorted(desconocidos))}."
+            })
         identificador = attrs.get("email") or attrs.get("username")
         if not identificador:
             raise serializers.ValidationError(
@@ -443,6 +459,11 @@ class UsuarioAdminCreateSerializer(serializers.Serializer):
     activo = serializers.BooleanField(default=True)
 
     def validate(self, attrs):
+        desconocidos = set(self.initial_data) - set(self.fields)
+        if desconocidos:
+            raise serializers.ValidationError({
+                "campos": f"No se permiten campos adicionales: {', '.join(sorted(desconocidos))}."
+            })
         nombre = " ".join(attrs["nombre_completo"].split())
         if len(nombre) < 2:
             raise serializers.ValidationError({"nombre_completo": "Ingrese el nombre completo."})
@@ -473,6 +494,14 @@ class UsuarioAdminUpdateSerializer(serializers.Serializer):
     nombre_completo = serializers.CharField(max_length=160)
     rol = serializers.ChoiceField(choices=("INVESTIGADOR", "ADMINISTRADOR", "INVITADO"))
     activo = serializers.BooleanField()
+
+    def validate(self, attrs):
+        desconocidos = set(self.initial_data) - set(self.fields)
+        if desconocidos:
+            raise serializers.ValidationError({
+                "campos": f"No se permiten campos adicionales: {', '.join(sorted(desconocidos))}."
+            })
+        return attrs
 
     def update(self, instance, validated_data):
         nombre = " ".join(validated_data["nombre_completo"].split())
