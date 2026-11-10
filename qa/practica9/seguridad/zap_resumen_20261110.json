@@ -1,0 +1,144 @@
+﻿{
+    "frontend":  [
+                     {
+                         "id":  "10038",
+                         "risk":  "2",
+                         "name":  "Content Security Policy (CSP) Header Not Set",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "90003",
+                         "risk":  "2",
+                         "name":  "Sub Resource Integrity Attribute Missing",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "90004",
+                         "risk":  "1",
+                         "name":  "Cross-Origin-Embedder-Policy Header Missing or Invalid",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "90004",
+                         "risk":  "1",
+                         "name":  "Cross-Origin-Resource-Policy Header Missing or Invalid",
+                         "count":  "5"
+                     },
+                     {
+                         "id":  "10038",
+                         "risk":  "0",
+                         "name":  "Content Security Policy (CSP) Report-Only Header Found",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "10109",
+                         "risk":  "0",
+                         "name":  "Modern Web Application",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "10015",
+                         "risk":  "0",
+                         "name":  "Re-examine Cache-control Directives",
+                         "count":  "3"
+                     },
+                     {
+                         "id":  "10050",
+                         "risk":  "0",
+                         "name":  "Retrieved from Cache",
+                         "count":  "5"
+                     },
+                     {
+                         "id":  "10049",
+                         "risk":  "0",
+                         "name":  "Storable and Cacheable Content",
+                         "count":  "5"
+                     }
+                 ],
+    "backend":  [
+                    {
+                        "id":  "10038",
+                        "risk":  "2",
+                        "name":  "Content Security Policy (CSP) Header Not Set",
+                        "count":  "5"
+                    },
+                    {
+                        "id":  "90003",
+                        "risk":  "2",
+                        "name":  "Sub Resource Integrity Attribute Missing",
+                        "count":  "3"
+                    },
+                    {
+                        "id":  "10054",
+                        "risk":  "1",
+                        "name":  "Cookie with SameSite Attribute None",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "10017",
+                        "risk":  "1",
+                        "name":  "Cross-Domain JavaScript Source File Inclusion",
+                        "count":  "2"
+                    },
+                    {
+                        "id":  "90004",
+                        "risk":  "1",
+                        "name":  "Cross-Origin-Embedder-Policy Header Missing or Invalid",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "90004",
+                        "risk":  "1",
+                        "name":  "Cross-Origin-Opener-Policy Header Missing or Invalid",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "90004",
+                        "risk":  "1",
+                        "name":  "Cross-Origin-Resource-Policy Header Missing or Invalid",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "10063",
+                        "risk":  "1",
+                        "name":  "Permissions Policy Header Not Set",
+                        "count":  "5"
+                    },
+                    {
+                        "id":  "10036",
+                        "risk":  "1",
+                        "name":  "Server Leaks Version Information via \"Server\" HTTP Response Header Field",
+                        "count":  "5"
+                    },
+                    {
+                        "id":  "10038",
+                        "risk":  "0",
+                        "name":  "Content Security Policy (CSP) Report-Only Header Found",
+                        "count":  "5"
+                    },
+                    {
+                        "id":  "10109",
+                        "risk":  "0",
+                        "name":  "Modern Web Application",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "10015",
+                        "risk":  "0",
+                        "name":  "Re-examine Cache-control Directives",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "10112",
+                        "risk":  "0",
+                        "name":  "Session Management Response Identified",
+                        "count":  "1"
+                    },
+                    {
+                        "id":  "10049",
+                        "risk":  "0",
+                        "name":  "Storable and Cacheable Content",
+                        "count":  "5"
+                    }
+                ]
+}

@@ -1,0 +1,64 @@
+{
+  "fecha": "2026-11-10",
+  "environment": "Django test settings / SQLite local / CPU / single-service lock",
+  "host": "127.0.0.1:19000",
+  "model": "code/bestv2/best.pt",
+  "model_sha256": "614d74c090db468c86f1ad43f649010c1cad27cdeab934c5fd526e7253075bb5",
+  "protocol": "POST analisis concurrentes (ThreadPoolExecutor, 3 requests)",
+  "samples": 3,
+  "wall_time_s": 12.078,
+  "mean_request_s": 11.555,
+  "results": [
+    {
+      "index": 1,
+      "image": "LC C4.jpg",
+      "http": 201,
+      "latency_s": 11.062,
+      "id": 1,
+      "estado": "COMPLETADO",
+      "total": 0,
+      "modelo_version": "bestv2-seg-20261110"
+    },
+    {
+      "index": 2,
+      "image": "LC C4.png",
+      "http": 201,
+      "latency_s": 11.529,
+      "id": 2,
+      "estado": "COMPLETADO",
+      "total": 0,
+      "modelo_version": "bestv2-seg-20261110"
+    },
+    {
+      "index": 3,
+      "image": "LB C6.png",
+      "http": 201,
+      "latency_s": 12.073,
+      "id": 3,
+      "estado": "COMPLETADO",
+      "total": 1,
+      "modelo_version": "bestv2-seg-20261110"
+    }
+  ],
+  "reports": [
+    {
+      "id": 1,
+      "http": 200
+    },
+    {
+      "id": 2,
+      "http": 200
+    },
+    {
+      "id": 3,
+      "http": 200
+    }
+  ],
+  "csv_http": 200,
+  "csv_rows": 1,
+  "csv_columns": 21,
+  "successful_requests": 3,
+  "errors": 0,
+  "all_completed": true,
+  "notes": "Tres solicitudes simultáneas al servidor; inferencia serializada por lock global del adaptador. No prueba throughput de VPS ni simultaneidad de cálculo GPU."
+}

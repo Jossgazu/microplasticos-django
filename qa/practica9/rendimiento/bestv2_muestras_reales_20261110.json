@@ -1,0 +1,54 @@
+{
+  "model": "code/bestv2/best.pt",
+  "sha256_model": "614d74c090db468c86f1ad43f649010c1cad27cdeab934c5fd526e7253075bb5",
+  "task": "segment",
+  "names": {
+    "0": "Fibra",
+    "1": "Fragmento"
+  },
+  "threshold": 0.25,
+  "input_size": 640,
+  "device": "cpu",
+  "training_or_ground_truth_used": false,
+  "results": [
+    {
+      "image": "LC C4.png",
+      "bytes": 6476135,
+      "sha256": "0977e21fdd173170d6e8fb5d23832befca747fbbb5d91c62c25dc52bfa7bd6ad",
+      "status": "OK",
+      "boxes": 0,
+      "masks": 0,
+      "class_counts": {
+        "Fibra": 0,
+        "Fragmento": 0
+      },
+      "time_s": 7.824
+    },
+    {
+      "image": "LD C12.png",
+      "bytes": 6385359,
+      "sha256": "898766f27b610c7e21eff1edf97e233afcd811c298ed02b8d1d30840c93ebbb1",
+      "status": "OK",
+      "boxes": 0,
+      "masks": 0,
+      "class_counts": {
+        "Fibra": 0,
+        "Fragmento": 0
+      },
+      "time_s": 0.481
+    },
+    {
+      "image": "LB C6.png",
+      "bytes": 6428656,
+      "sha256": "f3d256888a7202555fa8e06e990eb93a6bcbad102c9cb3099b5376317971299c",
+      "status": "OK",
+      "boxes": 1,
+      "masks": 1,
+      "class_counts": {
+        "Fibra": 1,
+        "Fragmento": 0
+      },
+      "time_s": 0.427
+    }
+  ]
+}

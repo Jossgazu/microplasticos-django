@@ -1,0 +1,293 @@
+{
+  "generated_utc": "2026-11-10T12:36:24.421Z",
+  "source": "Browser Chrome headless via Playwright against Netlify production",
+  "environment": "produccion, datos QA reales de prueba",
+  "email": "qa-pfc-01a03d99@example.test",
+  "password_exported": false,
+  "image": {
+    "filename": "LC C4.png",
+    "bytes": 6476135
+  },
+  "steps": [
+    {
+      "name": "LIVE-REG-UI",
+      "status": "APROBADO",
+      "detail": {
+        "url": "https://microplasticosveee.netlify.app/registro",
+        "nameField": 1
+      }
+    },
+    {
+      "name": "LIVE-REG-POST",
+      "status": "APROBADO",
+      "detail": {
+        "http": 201,
+        "apiPath": "/api/v1/auth/registro/"
+      }
+    },
+    {
+      "name": "LIVE-AUTH-PANEL",
+      "status": "APROBADO",
+      "detail": {
+        "url": "https://microplasticosveee.netlify.app/panel"
+      }
+    },
+    {
+      "name": "LIVE-COOKIE-FLAGS",
+      "status": "OBSERVADO",
+      "detail": {
+        "refresh": [
+          {
+            "name": "microplasticos_refresh",
+            "secure": true,
+            "httpOnly": true,
+            "sameSite": "None"
+          }
+        ],
+        "csrf": [
+          {
+            "secure": true,
+            "httpOnly": true,
+            "sameSite": "None"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LIVE-MUESTRA-VALIDACION",
+      "status": "APROBADO",
+      "detail": {
+        "errorMessages": "El código de muestra es obligatorio.\n\nLa fecha de colecta es obligatoria.\n\nEl punto de monitoreo es obligatorio."
+      }
+    },
+    {
+      "name": "LIVE-FECHA-HOY",
+      "status": "APROBADO",
+      "detail": {
+        "populated": true
+      }
+    },
+    {
+      "name": "LIVE-MAPA-UI",
+      "status": "OBSERVADO",
+      "detail": {
+        "mapVisible": 1,
+        "text": "Elige un punto en el mapa\n\nHaz clic para colocar el marcador. El nombre se estima a partir de la ubicación y puede no coincidir exactamente con el punto de muestreo.\n\n-16.400000, -71.500000\n\nBuscar ci"
+      }
+    },
+    {
+      "name": "LIVE-MUESTRA-POST",
+      "status": "APROBADO",
+      "detail": {
+        "http": 201,
+        "sampleId": 18
+      }
+    },
+    {
+      "name": "LIVE-MUESTRA-PATCH",
+      "status": "APROBADO",
+      "detail": {
+        "http": 200
+      }
+    },
+    {
+      "name": "LIVE-IMAGEN-SELECT",
+      "status": "APROBADO",
+      "detail": {
+        "selected": true,
+        "imageBytes": 6476135
+      }
+    },
+    {
+      "name": "LIVE-ANALISIS-POST",
+      "status": "APROBADO",
+      "detail": {
+        "http": 202,
+        "analysisIds": [
+          110
+        ],
+        "state": "EN_COLA"
+      }
+    },
+    {
+      "name": "LIVE-ANALISIS-TERMINAL",
+      "status": "APROBADO",
+      "detail": {
+        "status": "COMPLETADO"
+      }
+    },
+    {
+      "name": "LIVE-REPORTE-DIRECTO",
+      "status": "OBSERVADO",
+      "detail": {
+        "status": 401,
+        "contentType": "application/json"
+      }
+    },
+    {
+      "name": "LIVE-HISTORIAL-UI",
+      "status": "OBSERVADO",
+      "detail": {
+        "url": "https://microplasticosveee.netlify.app/historial",
+        "heading": "HISTORIAL DE ANÁLISIS\n\nTus datasets de análisis\n\nCada dataset corresponde a una muestra con hasta 20 imágenes. Abre un lote para explorar sus resultad"
+      }
+    },
+    {
+      "name": "LIVE-RELOAD-SESION",
+      "status": "OBSERVADO",
+      "detail": {
+        "url": "https://microplasticosveee.netlify.app/panel",
+        "loginDisplayed": false
+      }
+    }
+  ],
+  "responses": [
+    {
+      "path": "/api/v1/auth/csrf/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/token/refresh/",
+      "method": "POST",
+      "status": 401
+    },
+    {
+      "path": "/api/v1/auth/csrf/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/registro/",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "path": "/api/v1/auth/csrf/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/token/refresh/",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/muestras/",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "path": "/api/v1/muestras/18/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/muestras/18/",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/analisis/",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "path": "/api/v1/analisis/110/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/analisis/110/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/analisis/110/reporte/",
+      "method": "GET",
+      "status": 401
+    },
+    {
+      "path": "/api/v1/auth/csrf/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/token/refresh/",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/datasets-analisis/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/csrf/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/token/refresh/",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/perfil/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/datasets-analisis/",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/datasets-analisis/",
+      "method": "GET",
+      "status": 200
+    }
+  ],
+  "screenshots": [
+    "01_registro_formulario.png",
+    "02_panel_autenticado.png",
+    "03_muestra_mapa.png",
+    "04_carga_imagenes_vacia.png",
+    "05_imagen_real_seleccionada.png",
+    "06_progreso_inicio.png",
+    "07_progreso_final.png",
+    "08_historial.png",
+    "09_panel_recarga.png"
+  ],
+  "limitations": [],
+  "account_created": true,
+  "sample_id": 18,
+  "analysis_ids": [
+    110
+  ]
+}

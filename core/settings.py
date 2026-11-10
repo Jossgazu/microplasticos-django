@@ -58,6 +58,8 @@ INSTALLED_APPS = DJANGO_APPS + PROJECT_APPS + THIRD_PARTY_APPS
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Defensa Django; el proxy tambien debe bloquear /media/ antes de servir archivos.
+    'core.security.LegacyPublicMediaBlockMiddleware',
     'core.security.ReportOnlyCSPMiddleware',
     # Procesar los preflight OPTIONS antes de middlewares que puedan responder.
     'corsheaders.middleware.CorsMiddleware',

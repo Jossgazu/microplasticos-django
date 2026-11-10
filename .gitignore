@@ -198,3 +198,11 @@ scripts/
 frontend/
 code/
 .github/
+
+# Scripts concretos de QA/backup autorizados para versionado.
+# Los demas scripts y el frontend siguen excluidos.
+!scripts/
+scripts/*
+!scripts/backup_postgres_dokploy.sh
+!scripts/verificar_restore_postgres_aislado.sh
+!scripts/verificar_bloqueo_media.py

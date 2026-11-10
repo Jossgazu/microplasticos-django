@@ -1,0 +1,55 @@
+{
+  "entorno": "Windows local CPU, inference CPU sin Docker ni VPS",
+  "fecha": "2026-11-10",
+  "model_path": "code/bestv2/best.pt",
+  "sha256_modelo": "614d74c090db468c86f1ad43f649010c1cad27cdeab934c5fd526e7253075bb5",
+  "modelo_bytes": 6051172,
+  "imagen_path": "code/predicciones/prueba/LC C4.jpg",
+  "sha256_imagen": "1709ad9ead1acebe772642e3516c3994c012a977474811a166635edb6d0b8d9a",
+  "tipo": "3 inferencias lanzadas al mismo tiempo con 3 instancias separadas de YOLO",
+  "concurrencia": 3,
+  "umbrales": "No predefinidos para rendimiento científico",
+  "ejecuciones": [
+    {
+      "index": 1,
+      "status": "OK",
+      "latencia_s": 7.621,
+      "boxes": 0,
+      "masks": 0,
+      "task": "segment",
+      "names": {
+        "0": "Fibra",
+        "1": "Fragmento"
+      }
+    },
+    {
+      "index": 2,
+      "status": "OK",
+      "latencia_s": 7.618,
+      "boxes": 0,
+      "masks": 0,
+      "task": "segment",
+      "names": {
+        "0": "Fibra",
+        "1": "Fragmento"
+      }
+    },
+    {
+      "index": 3,
+      "status": "OK",
+      "latencia_s": 7.615,
+      "boxes": 0,
+      "masks": 0,
+      "task": "segment",
+      "names": {
+        "0": "Fibra",
+        "1": "Fragmento"
+      }
+    }
+  ],
+  "total_s": 7.648,
+  "errores": 0,
+  "latencia_media_s": 7.618,
+  "latencia_max_s": 7.621,
+  "conteos_coinciden": true
+}

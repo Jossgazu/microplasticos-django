@@ -305,7 +305,10 @@ class MuestraListCreateView(StandardAPIView):
 
         fecha_desde = request.query_params.get("fecha_desde")
         if fecha_desde:
-            fecha = parse_date(fecha_desde)
+            try:
+                fecha = parse_date(fecha_desde)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_desde inválida. Use el formato YYYY-MM-DD.",
@@ -315,7 +318,10 @@ class MuestraListCreateView(StandardAPIView):
 
         fecha_hasta = request.query_params.get("fecha_hasta")
         if fecha_hasta:
-            fecha = parse_date(fecha_hasta)
+            try:
+                fecha = parse_date(fecha_hasta)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_hasta inválida. Use el formato YYYY-MM-DD.",
@@ -417,7 +423,10 @@ class AnalisisListCreateView(StandardAPIView):
 
         fecha_desde = request.query_params.get("fecha_desde")
         if fecha_desde:
-            fecha = parse_date(fecha_desde)
+            try:
+                fecha = parse_date(fecha_desde)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_desde inválida. Use el formato YYYY-MM-DD.",
@@ -427,7 +436,10 @@ class AnalisisListCreateView(StandardAPIView):
 
         fecha_hasta = request.query_params.get("fecha_hasta")
         if fecha_hasta:
-            fecha = parse_date(fecha_hasta)
+            try:
+                fecha = parse_date(fecha_hasta)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_hasta inválida. Use el formato YYYY-MM-DD.",
@@ -917,7 +929,10 @@ class ResultadosExportarView(StandardAPIView):
 
         fecha_desde = request.query_params.get("fecha_desde")
         if fecha_desde:
-            fecha = parse_date(fecha_desde)
+            try:
+                fecha = parse_date(fecha_desde)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_desde inválida. Use el formato YYYY-MM-DD.",
@@ -927,7 +942,10 @@ class ResultadosExportarView(StandardAPIView):
 
         fecha_hasta = request.query_params.get("fecha_hasta")
         if fecha_hasta:
-            fecha = parse_date(fecha_hasta)
+            try:
+                fecha = parse_date(fecha_hasta)
+            except ValueError:
+                fecha = None
             if fecha is None:
                 return self.error(
                     "fecha_hasta inválida. Use el formato YYYY-MM-DD.",

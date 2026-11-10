@@ -1,0 +1,158 @@
+{
+  "fecha_utc": "2026-11-10T14:58:26.937629+00:00",
+  "metodo": "GET/HEAD/OPTIONS, sin autenticación, sin carga activa ni fuerza bruta",
+  "herramienta": "requests + HTTPS verification",
+  "checks": [
+    {
+      "id": "SEC-HTTPS-FRONT",
+      "method": "GET",
+      "path": "{FRONTEND}/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=UTF-8",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.googleapis.com https://*.gstatic.com https://*.google.com blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' blob: data: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com; connect-src 'self' https://microplasticos.duckdns.org https://*.googleapis.com https://*.gstatic.com https://*.google.com; frame-src https://*.google.com; worker-src 'self' blob:",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-HTTPS-HEALTH",
+      "method": "GET",
+      "path": "{BACKEND}/healthz/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-COOKIES-CSI",
+      "method": "GET",
+      "path": "{FRONTEND}/api/v1/auth/csrf/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": [
+        {
+          "name": "csrftoken",
+          "secure": true,
+          "httponly": true,
+          "samesite": "None"
+        }
+      ]
+    },
+    {
+      "id": "SEC-COOKIES-BACK",
+      "method": "GET",
+      "path": "{BACKEND}/api/v1/auth/csrf/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": [
+        {
+          "name": "csrftoken",
+          "secure": true,
+          "httponly": true,
+          "samesite": "None"
+        }
+      ]
+    },
+    {
+      "id": "SEC-ANON-ANALISIS",
+      "method": "GET",
+      "path": "{BACKEND}/api/v1/analisis/111/",
+      "http": 401,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-ANON-EXPORT",
+      "method": "GET",
+      "path": "{BACKEND}/api/v1/resultados/exportar/",
+      "http": 401,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-ANON-PRIVATE",
+      "method": "HEAD",
+      "path": "{BACKEND}/api/v1/private-media/analisis/111/original/",
+      "http": 401,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "X-Frame-Options": "DENY",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-LEGACY-MEDIA",
+      "method": "HEAD",
+      "path": "{BACKEND}/media/analisis/originales/LL_C13.png",
+      "http": 200,
+      "headers": {
+        "Content-Type": "image/png",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-CORS-OK",
+      "method": "OPTIONS",
+      "path": "{BACKEND}/api/v1/muestras/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "Strict-Transport-Security": "max-age=31536000",
+        "Access-Control-Allow-Origin": "https://microplasticosveee.netlify.app",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    },
+    {
+      "id": "SEC-CORS-BAD",
+      "method": "OPTIONS",
+      "path": "{BACKEND}/api/v1/muestras/",
+      "http": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self' https://microplasticos.duckdns.org",
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "cookies": []
+    }
+  ],
+  "interpretacion": "Un código HTTP 200 sobre /media físico sin JWT es una exposición en URL conocida. El resto del OWASP Top 10 requiere pruebas adicionales."
+}
