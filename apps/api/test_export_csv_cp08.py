@@ -42,7 +42,12 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.autenticar()
         a1 = self._analisis(1)
         a2 = self._analisis(2)
-        self._particula(a1, 'FIBRA', 120)
+        primera = self._particula(a1, 'FIBRA', 120)
+        primera.color_rgb = [22, 40, 200]
+        primera.fuente_color = 'MASCARA'
+        primera.segmentacion_xy = [[0, 0], [10, 0], [10, 10], [0, 10]]
+        primera.escala_um_por_pixel = 0.5
+        primera.save(update_fields=['color_rgb', 'fuente_color', 'segmentacion_xy', 'escala_um_por_pixel'])
         self._particula(a1, 'FRAGMENTO', 50)
         self._particula(a2, 'FIBRA', 80)
         filas = self._leer_csv(self.client.get(ENDPOINT, {'analisis_ids': f'{a1.pk},{a2.pk}'}))
@@ -51,8 +56,11 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertEqual([f['clase_n4'] for f in filas], ['FIBRA', 'FRAGMENTO', 'FIBRA'])
         self.assertTrue(all(f['muestra'] == self.muestra.codigo for f in filas))
         self.assertEqual(filas[0]['modelo_version'], 'bestv2-qa')
-        self.assertEqual(len(filas[0]), 21)
+        self.assertEqual(len(filas[0]), 26)
         self.assertEqual(filas[0]['area_um2'], '120.00')
+        self.assertEqual(filas[0]['color_rgb'], '[22, 40, 200]')
+        self.assertEqual(filas[0]['fuente_color'], 'MASCARA')
+        self.assertEqual(filas[0]['segmentacion_xy'], '[[0, 0], [10, 0], [10, 10], [0, 10]]')
         for a in (a1, a2):
             resumen = self.client.get(f'/api/v1/analisis/{a.pk}/reporte/')
             self.assertEqual(resumen.status_code, 200)

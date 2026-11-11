@@ -9,6 +9,12 @@ API REST en Django para registrar muestras, analizar imágenes microscópicas co
 - Aislamiento de muestras, análisis y resultados por usuario.
 - Validación de imágenes JPEG, PNG y WebP de hasta 10 MB.
 - Inferencia real con `modelos/best.pt`, imagen anotada y partículas persistidas.
+- Cuando el checkpoint activo es YOLO `segment`, cada partícula registra los vértices
+  `segmentacion_xy` (píxeles en la imagen original), el color `color_rgb` promedio
+  exclusivamente dentro de su máscara y `fuente_color=MASCARA`. El área registrada
+  es la de la máscara, convertida mediante `UM_POR_PIXEL`. Los modelos `detect`
+  siguen funcionando con cajas: `segmentacion_xy=null`, `fuente_color=CAJA`,
+  y `color_rgb` aproximado a partir de los píxeles del rectángulo.
 - Reportes agregados y exportación CSV.
 - Administración de usuarios y catálogo de modelos YOLO preentrenados: incluye el predeterminado y permite importar otros `.pt`, renombrarlos, versionarlos y activar cualquiera sin entrenar en el servidor.
 - Frontend React conectado a todos estos flujos, sin datos simulados.
@@ -33,6 +39,21 @@ uv run python manage.py runserver 8000
 ```
 
 La API queda en `http://localhost:8000/api/v1/`.
+
+### Activar segmentación y RGB de las partículas
+
+El checkpoint incluido `modelos/best.pt` se comprobó como tarea `detect`, no
+`segment`. Por tanto, **no puede producir máscaras reales**. Para registrar
+contornos y colores sin fondo debe importarse y activarse un checkpoint YOLO
+entrenado con anotaciones de segmentación (polígonos), no sólo bounding boxes.
+La pantalla de administración ya admite pesos `.pt` de tipo `detect` o `segment`.
+
+Después de desplegar el backend, la migración `0011_particula_segmentacion_color`
+añade las columnas sin borrar los análisis existentes. El Dockerfile ejecuta
+`manage.py migrate` al iniciar. Los análisis históricos no adquieren máscaras
+retroactivamente: es necesario procesar de nuevo sus imágenes con un modelo
+de segmentación. El reporte React y el CSV distinguen máscaras reales de la
+estimación basada en cajas y muestran las coordenadas y valores RGB persistidos.
 
 ## Docker
 

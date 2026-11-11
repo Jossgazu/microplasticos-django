@@ -277,6 +277,10 @@ class ParticulaSerializer(serializers.ModelSerializer):
             "clase_n4",
             "confianza_n4",
             "bbox_xyxy",
+            "segmentacion_xy",
+            "color_rgb",
+            "fuente_color",
+            "escala_um_por_pixel",
         )
         read_only_fields = fields
 

@@ -39,6 +39,13 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
             clase_n4=detector["clase"].upper(),
             confianza_n4=Decimal(str(detector["confianza"])),
             bbox_xyxy=detector["bbox_xyxy"],
+            segmentacion_xy=detector.get("segmentacion_xy"),
+            color_rgb=detector.get("color_rgb"),
+            fuente_color=detector.get("fuente_color", "CAJA"),
+            escala_um_por_pixel=(
+                Decimal(str(detector["escala_um_por_pixel"]))
+                if detector.get("escala_um_por_pixel") is not None else None
+            ),
         )
         for detector in resultado["detecciones"]
     ]

@@ -27,7 +27,7 @@ class _TensorFalso:
         return self.valores
 
 
-def resultado_simulado(cajas=None, confianzas=None, clases=None, names=None):
+def resultado_simulado(cajas=None, confianzas=None, clases=None, names=None, mascaras=None):
     if cajas is None:
         cajas_yolo = None
     else:
@@ -38,6 +38,7 @@ def resultado_simulado(cajas=None, confianzas=None, clases=None, names=None):
         cajas_yolo = _CajasSimuladas(cajas_yolo, len(cajas))
     return SimpleNamespace(
         boxes=cajas_yolo,
+        masks=SimpleNamespace(xy=mascaras) if mascaras is not None else None,
         names=names or {0: "fibra", 1: "fragmento"},
         plot=lambda: np.zeros((24, 24, 3), dtype=np.uint8),
     )
@@ -121,7 +122,52 @@ class InferenciaYOLOAisladaTests(SimpleTestCase):
         self.assertEqual(particula["perimetro_um"], 120.0)
         self.assertEqual(particula["circularidad"], 0.6981)
         self.assertEqual(particula["color"], "AZUL")
+        self.assertEqual(particula["color_rgb"], [0, 0, 240])
+        self.assertEqual(particula["fuente_color"], "CAJA")
+        self.assertIsNone(particula["segmentacion_xy"])
         self.assertEqual(particula["confianza"], 0.91)
+
+    @override_settings(UM_POR_PIXEL=2.0)
+    def test_segmentacion_calcula_rgb_solo_en_pixeles_de_mascara_y_guardara_coordenadas(self):
+        # La caja incluye fondo blanco, pero la máscara contiene sólo rojo.
+        imagen = Image.new("RGB", (24, 24), (255, 255, 255))
+        from PIL import ImageDraw
+
+        ImageDraw.Draw(imagen).rectangle((5, 5, 12, 12), fill=(230, 20, 10))
+        imagen.save(self.imagen)
+        resultado = resultado_simulado(
+            cajas=[[0, 0, 20, 20]], confianzas=[0.93], clases=[1],
+            mascaras=[np.asarray([[5, 5], [12, 5], [12, 12], [5, 12]], dtype=float)],
+        )
+        salida, _ = self._analizar_simulado(resultado)
+        deteccion = salida["detecciones"][0]
+        self.assertEqual(deteccion["fuente_color"], "MASCARA")
+        self.assertEqual(deteccion["color_rgb"], [230, 20, 10])
+        self.assertEqual(deteccion["color"], "ROJO")
+        self.assertEqual(deteccion["segmentacion_xy"], [[5, 5], [12, 5], [12, 12], [5, 12]])
+        self.assertEqual(deteccion["area_um2"], 256.0)
+        self.assertEqual(deteccion["perimetro_um"], 56.0)
+        self.assertEqual(deteccion["escala_um_por_pixel"], 2.0)
+
+    def test_mascara_invalida_vuelve_a_color_de_caja_sin_fabricar_contorno(self):
+        resultado = resultado_simulado(
+            cajas=[[0, 0, 20, 20]], confianzas=[0.9], clases=[0],
+            mascaras=[np.asarray([[1, 1], [2, 2]], dtype=float)],
+        )
+        salida, _ = self._analizar_simulado(resultado)
+        deteccion = salida["detecciones"][0]
+        self.assertEqual(deteccion["fuente_color"], "CAJA")
+        self.assertIsNone(deteccion["segmentacion_xy"])
+
+    def test_mascara_grande_reduce_vertices_persistidos_sin_cambiar_calculo_rgb(self):
+        puntos = np.asarray([
+            [12 + 8 * np.cos(t), 12 + 8 * np.sin(t)]
+            for t in np.linspace(0, 2 * np.pi, 1500, endpoint=False)
+        ])
+        resultado = self.servicio._datos_segmentacion(Image.new("RGB", (24, 24), "blue"), puntos)
+        self.assertIsNotNone(resultado)
+        self.assertLessEqual(len(resultado["segmentacion_xy"]), 512)
+        self.assertEqual(resultado["color_rgb"], [0, 0, 255])
 
     def test_etiqueta_incompatible_es_error_especifico(self):
         resultado = resultado_simulado(

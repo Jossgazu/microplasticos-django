@@ -332,6 +332,10 @@ class AnalisisTests(APIBaseTestCase):
                     "color": "AZUL",
                     "clase": "fibra",
                     "bbox_xyxy": [10, 20, 50, 70],
+                    "segmentacion_xy": [[10, 20], [50, 20], [50, 70], [10, 70]],
+                    "color_rgb": [12, 45, 205],
+                    "fuente_color": "MASCARA",
+                    "escala_um_por_pixel": 1.25,
                 }
             ],
             "imagen_anotada": imagen_prueba().read(),
@@ -358,6 +362,14 @@ class AnalisisTests(APIBaseTestCase):
                 self.assertIsNone(particula.confianza_n1)
                 self.assertIsNone(particula.confianza_n3)
                 self.assertEqual(particula.bbox_xyxy, [10, 20, 50, 70])
+                self.assertEqual(particula.segmentacion_xy, [[10, 20], [50, 20], [50, 70], [10, 70]])
+                self.assertEqual(particula.color_rgb, [12, 45, 205])
+                self.assertEqual(particula.fuente_color, "MASCARA")
+                self.assertEqual(str(particula.escala_um_por_pixel), "1.250000")
+                detalle = self.client.get(f"/api/v1/analisis/{analisis.pk}/")
+                self.assertEqual(detalle.status_code, status.HTTP_200_OK)
+                self.assertEqual(detalle.data["results"]["particulas"][0]["color_rgb"], [12, 45, 205])
+                self.assertEqual(detalle.data["results"]["particulas"][0]["fuente_color"], "MASCARA")
                 self.assertEqual(particula.clase_n4, "FIBRA")
                 self.assertIsNone(particula.clase_n2)
                 self.assertTrue(analisis.ruta_imagen_segmentada)

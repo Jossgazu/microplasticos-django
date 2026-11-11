@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 from django.conf import settings
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .clases_yolo import clase_forma_yolo
 
@@ -90,6 +90,32 @@ class ServicioYOLO:
                 self._version = None
 
     @staticmethod
+    def _nombre_color(rgb: list[int]) -> str:
+        """Clasificación aproximada del RGB medido, sin confundirlo con el color YOLO."""
+        rojo, verde, azul = rgb
+        maximo, minimo = max(rgb), min(rgb)
+
+        if maximo - minimo < 24:
+            if maximo < 60:
+                return "NEGRO"
+            if minimo > 195:
+                return "BLANCO"
+            return "GRIS"
+        hue, _, _ = colorsys.rgb_to_hsv(rojo / 255, verde / 255, azul / 255)
+        angulo = hue * 360
+        if angulo < 15 or angulo >= 345:
+            return "ROJO"
+        if angulo < 70:
+            return "AMARILLO"
+        if angulo < 165:
+            return "VERDE"
+        if angulo < 195:
+            return "CIAN"
+        if angulo < 260:
+            return "AZUL"
+        return "MAGENTA"
+
+    @staticmethod
     def _color_dominante(imagen: Image.Image, caja: list[float]) -> tuple[str, list[int]]:
         x1, y1, x2, y2 = (round(valor) for valor in caja)
         recorte = imagen.crop((x1, y1, x2, y2)).convert("RGB")
@@ -98,28 +124,60 @@ class ServicioYOLO:
 
         recorte.thumbnail((64, 64))
         rgb = [round(float(valor)) for valor in np.asarray(recorte).mean(axis=(0, 1))]
-        rojo, verde, azul = rgb
-        maximo, minimo = max(rgb), min(rgb)
+        return ServicioYOLO._nombre_color(rgb), rgb
 
-        if maximo - minimo < 24:
-            if maximo < 60:
-                return "NEGRO", rgb
-            if minimo > 195:
-                return "BLANCO", rgb
-            return "GRIS", rgb
-        hue, _, _ = colorsys.rgb_to_hsv(rojo / 255, verde / 255, azul / 255)
-        angulo = hue * 360
-        if angulo < 15 or angulo >= 345:
-            return "ROJO", rgb
-        if angulo < 70:
-            return "AMARILLO", rgb
-        if angulo < 165:
-            return "VERDE", rgb
-        if angulo < 195:
-            return "CIAN", rgb
-        if angulo < 260:
-            return "AZUL", rgb
-        return "MAGENTA", rgb
+    @staticmethod
+    def _datos_segmentacion(imagen: Image.Image, puntos) -> dict[str, Any] | None:
+        """Mide exclusivamente píxeles dentro del polígono YOLO en la imagen RGB original.
+
+        masks.xy de Ultralytics viene en coordenadas de la imagen original.
+        El contorno completo define la máscara; se limita a 512 vértices sólo
+        el JSON de visualización, para evitar respuestas excesivamente grandes.
+        """
+        if puntos is None:
+            return None
+        vertices = np.asarray(puntos, dtype=float)
+        if vertices.ndim != 2 or vertices.shape[1] != 2 or len(vertices) < 3:
+            return None
+        if not np.isfinite(vertices).all():
+            return None
+        ancho, alto = imagen.size
+        if ancho == 0 or alto == 0:
+            return None
+        vertices = np.clip(vertices, [0, 0], [ancho - 1, alto - 1])
+        x0, y0 = np.floor(vertices.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(vertices.max(axis=0)).astype(int) + 1
+        if x1 <= x0 or y1 <= y0:
+            return None
+
+        # Recortar antes de crear la máscara evita matrices de imagen completa
+        # por cada partícula en micrografías de alta resolución.
+        region = Image.new("L", (int(x1 - x0), int(y1 - y0)), 0)
+        ImageDraw.Draw(region).polygon(
+            [(float(x - x0), float(y - y0)) for x, y in vertices], fill=255
+        )
+        pixeles_mascara = np.asarray(region) > 0
+        area_px = int(np.count_nonzero(pixeles_mascara))
+        if area_px == 0:
+            return None
+        imagen_rgb = np.asarray(imagen.crop((int(x0), int(y0), int(x1), int(y1))))
+        rgb = np.rint(imagen_rgb[pixeles_mascara].mean(axis=0)).astype(int).tolist()
+
+        cerrados = np.concatenate((vertices, vertices[:1]), axis=0)
+        perimetro_px = float(np.hypot(*np.diff(cerrados, axis=0).T).sum())
+        if perimetro_px <= 0:
+            return None
+
+        # Los polígonos ya corresponden al original. El muestreo afecta sólo
+        # a la representación SVG persistida, no al color ni al área medida.
+        salto = max(1, math.ceil(len(vertices) / 512))
+        contorno = [[round(float(x), 2), round(float(y), 2)] for x, y in vertices[::salto]]
+        return {
+            "segmentacion_xy": contorno,
+            "color_rgb": rgb,
+            "area_px": area_px,
+            "perimetro_px": perimetro_px,
+        }
 
     def analizar(self, ruta_imagen: str | Path) -> dict[str, Any]:
         ruta = Path(ruta_imagen)
@@ -151,6 +209,8 @@ class ServicioYOLO:
         escala = settings.UM_POR_PIXEL
         detecciones: list[dict[str, Any]] = []
         cajas = resultado.boxes
+        mascaras = getattr(resultado, "masks", None)
+        vertices_por_deteccion = getattr(mascaras, "xy", None) if mascaras is not None else None
         if cajas is not None and len(cajas) > 0:
             coordenadas = cajas.xyxy.detach().cpu().tolist()
             confianzas = cajas.conf.detach().cpu().tolist()
@@ -174,7 +234,18 @@ class ServicioYOLO:
                     raise ModeloNoDisponibleError(
                         f"Etiqueta incompatible con el reporte de formas: {etiqueta_original!r}."
                     )
-                color, rgb = self._color_dominante(imagen_original, caja)
+                segmentacion = None
+                if vertices_por_deteccion is not None and indice <= len(vertices_por_deteccion):
+                    segmentacion = self._datos_segmentacion(
+                        imagen_original, vertices_por_deteccion[indice - 1]
+                    )
+                if segmentacion:
+                    area_px = segmentacion["area_px"]
+                    perimetro_px = segmentacion["perimetro_px"]
+                    rgb = segmentacion["color_rgb"]
+                    color = self._nombre_color(rgb)
+                else:
+                    color, rgb = self._color_dominante(imagen_original, caja)
                 circularidad = min(
                     1.0, 4 * math.pi * area_px / (perimetro_px**2)
                 )
@@ -191,6 +262,9 @@ class ServicioYOLO:
                         "convexidad": 1.0,
                         "color": color,
                         "color_rgb": rgb,
+                        "fuente_color": "MASCARA" if segmentacion else "CAJA",
+                        "segmentacion_xy": segmentacion["segmentacion_xy"] if segmentacion else None,
+                        "escala_um_por_pixel": escala,
                     }
                 )
 

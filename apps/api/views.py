@@ -899,6 +899,11 @@ class ResultadosExportarView(StandardAPIView):
         "confianza_n3",
         "clase_n4",
         "confianza_n4",
+        "bbox_xyxy",
+        "segmentacion_xy",
+        "color_rgb",
+        "fuente_color",
+        "escala_um_por_pixel",
     )
 
     @extend_schema(
@@ -1008,6 +1013,11 @@ class ResultadosExportarView(StandardAPIView):
                     particula.confianza_n3,
                     particula.clase_n4,
                     particula.confianza_n4,
+                    json.dumps(particula.bbox_xyxy) if particula.bbox_xyxy is not None else "",
+                    json.dumps(particula.segmentacion_xy) if particula.segmentacion_xy is not None else "",
+                    json.dumps(particula.color_rgb) if particula.color_rgb is not None else "",
+                    particula.fuente_color,
+                    particula.escala_um_por_pixel if particula.escala_um_por_pixel is not None else "",
                 ]
             )
 

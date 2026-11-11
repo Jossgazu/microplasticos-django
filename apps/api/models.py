@@ -303,6 +303,15 @@ class Particula(models.Model):
     confianza_n4 = models.DecimalField(max_digits=5, decimal_places=4,
                                        validators=[MinValueValidator(0), MaxValueValidator(1)])
     bbox_xyxy = models.JSONField(null=True, blank=True)
+    # Vértices [x, y] en píxeles de la imagen original; NULL para modelos detect.
+    segmentacion_xy = models.JSONField(null=True, blank=True)
+    # Media RGB [R, G, B] de los píxeles en la máscara (o de la caja en detect).
+    color_rgb = models.JSONField(null=True, blank=True)
+    fuente_color = models.CharField(
+        max_length=10, choices=[('MASCARA', 'Máscara'), ('CAJA', 'Caja')], default='CAJA'
+    )
+    # Calibración usada durante la inferencia, incluso si el área es de máscara.
+    escala_um_por_pixel = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
 
     class Meta:
         db_table = 'PARTICULA'
