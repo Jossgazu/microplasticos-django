@@ -84,6 +84,14 @@ def redondear(valor, decimales=2):
     return round(float(valor), decimales) if valor is not None else None
 
 
+def puede_consultar_analisis_ajeno(usuario):
+    """Permite lectura global de resultados a administradores, no a investigadores."""
+    return bool(
+        usuario.is_superuser
+        or getattr(getattr(usuario, "fk_rol", None), "nombre", "") == "ADMINISTRADOR"
+    )
+
+
 class _AuthSesionResponseSerializer(serializers.Serializer):
     """El refresh nunca viaja en el JSON; solo en una cookie HttpOnly."""
 
@@ -772,10 +780,15 @@ class AnalisisDetailView(StandardAPIView):
         responses={200: AnalisisSerializer, 404: None},
     )
     def get(self, request, pk):
+        # La lectura de informes está permitida al propietario y al
+        # administrador. Las acciones de creación/edición siguen bajo sus
+        # controles de propiedad; esto no concede acceso a investigadores ajenos.
+        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related("particulas")
+        if not puede_consultar_analisis_ajeno(request.user):
+            visibles = visibles.filter(fk_usuario=request.user)
         analisis = get_object_or_404(
-            Analisis.objects.select_related("fk_muestra").prefetch_related("particulas"),
+            visibles,
             pk=pk,
-            fk_usuario=request.user,
         )
         serializer = AnalisisSerializer(analisis, context={"request": request})
         return self.response(serializer.data)
@@ -791,10 +804,12 @@ class AnalisisReporteView(StandardAPIView):
         responses={200: AnalisisReporteSerializer, 404: None},
     )
     def get(self, request, pk):
+        visibles = Analisis.objects.select_related("fk_muestra")
+        if not puede_consultar_analisis_ajeno(request.user):
+            visibles = visibles.filter(fk_usuario=request.user)
         analisis = get_object_or_404(
-            Analisis.objects.select_related("fk_muestra"),
+            visibles,
             pk=pk,
-            fk_usuario=request.user,
         )
         particulas = Particula.objects.filter(fk_analisis=analisis)
 
@@ -901,10 +916,12 @@ class ResultadosExportarView(StandardAPIView):
     )
     def get(self, request):
         particulas = (
-            Particula.objects.filter(fk_analisis__fk_usuario=request.user)
+            Particula.objects.all()
             .select_related("fk_analisis", "fk_analisis__fk_muestra")
             .order_by("fk_analisis_id", "id_particula")
         )
+        if not puede_consultar_analisis_ajeno(request.user):
+            particulas = particulas.filter(fk_analisis__fk_usuario=request.user)
 
         analisis_id = request.query_params.get("analisis")
         if analisis_id:
