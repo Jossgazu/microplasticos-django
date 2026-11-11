@@ -198,7 +198,8 @@ AUTH_USER_MODEL = 'api.Usuario'
 # Netlify debe estar permitido aunque Dokploy defina CORS_ALLOWED_ORIGINS
 # en un .env antiguo. No habilitar todos los orígenes indiscriminadamente.
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
-    'https://microplasticosveee.netlify.app',
+    'https://microplasticosvee.netlify.app',
+    'https://microplastscan.online',
     'http://localhost:5173',
     'http://localhost:7100',
     *env.list('CORS_ALLOWED_ORIGINS', default=[]),
@@ -206,11 +207,12 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
 CORS_URLS_REGEX = r'^/api/'
 CORS_ALLOW_CREDENTIALS = True
 
-# La SPA de Netlify y la API DuckDNS tienen orígenes y sitios distintos.
-# El token CSRF se envía explícitamente en el JSON de /auth/csrf/, porque
-# JavaScript en Netlify no puede leer cookies del host DuckDNS.
+# En producción la SPA accede a /api/ mediante el proxy del mismo origen.
+# Conservamos también los orígenes explícitos para clientes que consulten
+# DuckDNS directamente. El token CSRF se obtiene del JSON de /auth/csrf/.
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
-    'https://microplasticosveee.netlify.app',
+    'https://microplasticosvee.netlify.app',
+    'https://microplastscan.online',
     'https://microplasticos.duckdns.org',
     'http://localhost:5173',
     'http://localhost:7100',

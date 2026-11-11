@@ -130,8 +130,10 @@ class TokenObtainPairSerializer(SimpleJWTTokenObtainPairSerializer):
         usuario = Usuario.objects.filter(
             Q(username=identificador) | Q(email__iexact=identificador)
         ).first()
-        if usuario is not None:
-            attrs["username"] = usuario.username
+        # SimpleJWT exige username incluso si no existe el usuario. Sin este
+        # campo se producía KeyError y HTTP 500 ante un correo desconocido.
+        # La autenticación debe responder 401 y nunca revelar si existe la cuenta.
+        attrs["username"] = usuario.username if usuario is not None else identificador
         data = super().validate(attrs)
         data["user"] = UsuarioSerializer(self.user).data
         return data

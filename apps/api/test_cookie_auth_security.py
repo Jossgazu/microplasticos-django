@@ -16,7 +16,7 @@ from rest_framework_simplejwt.tokens import RefreshToken, UntypedToken
 from .models import Rol, Usuario
 
 
-FRONTEND = "https://microplasticosveee.netlify.app"
+FRONTEND = "https://microplasticosvee.netlify.app"
 API = "/api/v1/auth/"
 CLAVE = "ClaveSegura2026!"
 
@@ -118,6 +118,38 @@ class CookieAuthSecurityTests(APITestCase):
         respuesta = self.post_seguro("token/", payload, csrf=csrf)
         self.assertEqual(respuesta.status_code, 200, respuesta.content)
         self.assertNotIn("refresh", respuesta.data["results"])
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, respuesta.cookies)
+
+    def test_login_con_correo_no_registrado_no_produce_error_500(self):
+        csrf = self.csrf()
+        respuesta = self.post_seguro(
+            "token/",
+            {"email": "desconocido@example.invalid", "password": CLAVE},
+            csrf=csrf,
+        )
+        self.assertEqual(respuesta.status_code, 401, respuesta.content)
+
+    def test_login_contrasena_incorrecta_responde_401(self):
+        csrf = self.csrf()
+        respuesta = self.post_seguro(
+            "token/",
+            {"email": self.usuario.email, "password": "ClaveEquivocada2026!"},
+            csrf=csrf,
+        )
+        self.assertEqual(respuesta.status_code, 401, respuesta.content)
+
+    def test_login_desde_dominio_personalizado_con_cookie_csrf(self):
+        origen = "https://microplastscan.online"
+        respuesta_csrf = self.client.get(f"{API}csrf/", secure=True, HTTP_ORIGIN=origen)
+        self.assertEqual(respuesta_csrf.status_code, 200)
+        self.assertIn("csrftoken", respuesta_csrf.cookies)
+        respuesta = self.post_seguro(
+            "token/",
+            {"email": self.usuario.email, "password": CLAVE},
+            csrf=respuesta_csrf.data["results"]["csrfToken"],
+            origin=origen,
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
         self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, respuesta.cookies)
 
     def test_login_access_sigue_autorizando_perfil_sin_session_server(self):
