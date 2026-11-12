@@ -1,0 +1,53 @@
+name: PostgreSQL - migrations plan B
+
+on:
+  push:
+    paths:
+      - "apps/api/migrations/**"
+      - "apps/api/test_dataset_batch_migration.py"
+      - "core/pg_migration_test_settings.py"
+      - ".github/workflows/postgres-migrations.yml"
+  pull_request:
+    paths:
+      - "apps/api/migrations/**"
+      - "apps/api/test_dataset_batch_migration.py"
+      - "core/pg_migration_test_settings.py"
+      - ".github/workflows/postgres-migrations.yml"
+
+jobs:
+  postgres-migration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: migration_ci
+          POSTGRES_PASSWORD: migration_ci_password
+          POSTGRES_DB: migration_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U migration_ci -d migration_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SECRET_KEY: testing-only-not-for-production
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_NAME: migration_ci
+      DATABASE_USER: migration_ci
+      DATABASE_PASSWORD: migration_ci_password
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: "5432"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias
+        run: uv sync --frozen
+      - name: Validar migración real de PostgreSQL 16 y datos históricos
+        run: >-
+          uv run --frozen python manage.py test
+          apps.api.test_dataset_batch_migration
+          --settings=core.pg_migration_test_settings --verbosity=2
