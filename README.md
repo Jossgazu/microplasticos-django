@@ -156,6 +156,8 @@ En Swagger, pulsa **Authorize** e introduce `Bearer <access>` para consumir los 
 | GET/POST | `/api/v1/muestras/` | Lista o registra muestras. |
 | GET | `/api/v1/datasets-analisis/` | Lista paginada de datasets de análisis del usuario; un dataset agrupa sus imágenes por muestra. |
 | GET | `/api/v1/datasets-analisis/{id}/` | Detalle de un dataset con imágenes originales/anotadas y estados individuales. |
+| GET | `/api/v1/datasets-analisis/{id}/reporte/pdf/` | Exporta informe PDF de todo el dataset de análisis, identificado por `id_muestra`. |
+| GET | `/api/v1/datasets-analisis/{id}/reporte/vista-previa/` | Presenta la misma plantilla del informe en HTML. |
 | GET/POST | `/api/v1/analisis/` | Consulta el historial o ejecuta un análisis multipart. |
 | GET | `/api/v1/analisis/{id}/` | Devuelve detalle, resumen y partículas. |
 | GET | `/api/v1/analisis/{id}/reporte/` | Devuelve el reporte consolidado. |
@@ -288,16 +290,25 @@ Incluye datos de la muestra, KPIs, detecciones, imágenes anotadas cuando estén
 disponibles, distribución de formas, cabecera y número de página. El CSV se
 mantiene como exportación de datos independiente.
 
-Ambas rutas requieren `Authorization: Bearer <access_token>`:
+Las rutas canónicas requieren `Authorization: Bearer <access_token>`:
 
-- `GET /api/v1/resultados/exportar/pdf/?analisis_ids=12,13` descarga el archivo.
-- `GET /api/v1/resultados/exportar/vista-previa/?analisis_ids=12,13` entrega
-  la misma plantilla en HTML para revisar el formato de salida.
+- `GET /api/v1/datasets-analisis/12/reporte/pdf/` descarga el PDF completo de
+  la muestra `id_muestra=12`, incluyendo **todos** sus análisis.
+- `GET /api/v1/datasets-analisis/12/reporte/vista-previa/` entrega la plantilla
+  HTML de ese mismo dataset para comprobar los estilos.
 
-El usuario investigador solo puede incluir sus propios análisis; el administrador
-puede incluir los de otros usuarios. La selección admite hasta 25 análisis de
-una sola muestra. Las miniaturas se leen del storage privado del servidor; no
-se comparten enlaces de imágenes protegidas ni credenciales en el PDF.
+El usuario investigador solo puede exportar sus datasets de análisis y el
+administrador también los de otros usuarios. No se construyen listas de IDs de
+imágenes en el frontend; la relación `Muestra -> Analisis -> Particula` se recorre
+en Django. `Dataset` identifica los archivos ZIP del entrenamiento YOLO, que
+no son el agrupador de los reportes de detecciones. Las miniaturas se leen del
+storage privado del servidor sin compartir enlaces ni credenciales en el PDF.
+
+Las rutas anteriores `/resultados/exportar/pdf/?analisis_ids=...` y
+`/resultados/exportar/vista-previa/?analisis_ids=...` permanecen temporalmente
+por compatibilidad con clientes antiguos. Ahora también aceptan el encabezado
+`Accept: application/pdf` sin causar HTTP 406: el PDF/HTML se sirve como
+`HttpResponse` y los errores de DRF siguen siendo JSON.
 
 Para validar sin PostgreSQL de producción:
 

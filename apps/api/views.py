@@ -18,8 +18,10 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.throttling import ScopedRateThrottle
@@ -872,10 +874,30 @@ class AnalisisReporteView(StandardAPIView):
         return self.response(reporte)
 
 
+class DocumentoContentNegotiation(BaseContentNegotiation):
+    """Evita 406 del preflight de DRF para una HttpResponse binaria/HTML.
+
+    DRF usa JSON solo para errores estructurados; las respuestas de éxito
+    conservan el Content-Type nativo del HttpResponse (application/pdf o HTML).
+    """
+
+    def select_parser(self, request, parsers):
+        return parsers[0] if parsers else None
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        return renderers[0], renderers[0].media_type
+
+
 class ResultadosExportarPdfView(StandardAPIView):
     """Descarga un PDF A4 desde una plantilla HTML de Django, sin Ctrl+P."""
 
     permission_classes = [IsAuthenticated]
+    # Respuestas exitosas son HttpResponse PDF/HTML, no objetos DRF Response.
+    # DRF negociaba Accept: application/pdf contra su renderer JSON y respondía
+    # HTTP 406 antes de entrar en get(). Para errores se conserva JSON estándar
+    # sin requerir que el cliente pida también application/json.
+    content_negotiation_class = DocumentoContentNegotiation
+    renderer_classes = [JSONRenderer]
     # La vista previa reutiliza exactamente el HTML del PDF y sus reglas de acceso.
     formato = "pdf"
     MAX_ANALISIS = 25
@@ -925,6 +947,9 @@ class ResultadosExportarPdfView(StandardAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        return self._respuesta_informe(analisis)
+
+    def _respuesta_informe(self, analisis):
         if self.formato == "html":
             try:
                 respuesta = HttpResponse(html_informe(analisis), content_type="text/html; charset=utf-8")
@@ -949,6 +974,54 @@ class ResultadosExportarPdfView(StandardAPIView):
         respuesta["Cache-Control"] = "private, no-store"
         respuesta["X-Content-Type-Options"] = "nosniff"
         return respuesta
+
+
+class DatasetReportePdfView(ResultadosExportarPdfView):
+    """Exportación canónica por dataset de análisis (Muestra), no por IDs hijos.
+
+    El modelo Dataset sirve a archivos ZIP de entrenamiento y no es el padre
+    de los análisis. El agrupador correcto del reporte es Muestra.
+    """
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        summary="Descargar reporte PDF de todas las imágenes de un dataset de análisis",
+        operation_id="datasets_analisis_reporte_pdf",
+        parameters=[],
+        responses={(200, "application/pdf"): OpenApiTypes.BINARY, 404: None, 409: None, 503: None},
+    )
+    def get(self, request, pk):
+        muestras = Muestra.objects.all()
+        if not puede_consultar_analisis_ajeno(request.user):
+            muestras = muestras.filter(fk_usuario=request.user)
+        muestra = get_object_or_404(muestras, pk=pk)
+        analisis = Analisis.objects.filter(fk_muestra=muestra).prefetch_related("particulas")
+        if not puede_consultar_analisis_ajeno(request.user):
+            analisis = analisis.filter(fk_usuario=request.user)
+        # Orden estable para generar el mismo informe al repetir la descarga.
+        analisis = list(analisis.order_by("id_analisis"))
+        if not analisis:
+            return self.error(
+                "Este dataset todavía no contiene análisis para exportar.",
+                status=status.HTTP_409_CONFLICT,
+            )
+        return self._respuesta_informe(analisis)
+
+
+class DatasetVistaPreviaView(DatasetReportePdfView):
+    """Previsualización HTML del mismo dataset con idéntica autorización."""
+
+    formato = "html"
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        summary="Previsualizar en HTML el informe de un dataset de análisis",
+        operation_id="datasets_analisis_reporte_vista_previa",
+        parameters=[],
+        responses={(200, "text/html"): OpenApiTypes.STR, 404: None, 409: None},
+    )
+    def get(self, request, pk):
+        return super().get(request, pk)
 
 
 class ResultadosVistaPreviaView(ResultadosExportarPdfView):

@@ -17,6 +17,14 @@ PDF = "/api/v1/resultados/exportar/pdf/"
 HTML = "/api/v1/resultados/exportar/vista-previa/"
 
 
+def dataset_pdf(pk):
+    return f"/api/v1/datasets-analisis/{pk}/reporte/pdf/"
+
+
+def dataset_html(pk):
+    return f"/api/v1/datasets-analisis/{pk}/reporte/vista-previa/"
+
+
 class ExportacionPdfTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -158,3 +166,95 @@ class ExportacionPdfTests(TestCase):
             respuesta = self.client.get(PDF, {"analisis_ids": str(self.a1.pk)})
         self.assertEqual(respuesta.status_code, 503)
         self.assertNotIn(b"/secret", respuesta.content)
+
+    def test_dataset_exporta_sin_parametros_los_analisis_hijos_con_accept_pdf(self):
+        self.auth(self.owner)
+        # Reproduce el Accept del navegador que antes provocaba HTTP 406.
+        respuesta = self.client.get(
+            dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta["Content-Type"], "application/pdf")
+        self.assertTrue(respuesta.content.startswith(b"%PDF-"))
+        texto = " ".join(
+            pagina.extract_text() for pagina in PdfReader(io.BytesIO(respuesta.content)).pages
+        )
+        self.assertIn("PDF-01", texto)
+        self.assertIn("Imágenes: 2", texto)
+        self.assertIn("YOLO11-seg", texto)
+        self.assertIn("v2", texto)
+
+    def test_dataset_pdf_incluye_todas_las_imagenes_sin_listar_ids(self):
+        self.auth(self.owner)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
+            respuesta = self.client.get(
+                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+            )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            [item.pk for item in render.call_args.args[0]],
+            [self.a1.pk, self.a2.pk],
+        )
+
+    def test_dataset_vista_html_acepta_accept_text_html_y_usa_misma_plantilla(self):
+        self.auth(self.owner)
+        respuesta = self.client.get(
+            dataset_html(self.muestra.pk), HTTP_ACCEPT="text/html"
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta["Content-Type"].startswith("text/html"))
+        self.assertContains(respuesta, "Detalle de detecciones")
+        self.assertContains(respuesta, "YOLO11-seg")
+        self.assertContains(respuesta, "v2")
+        self.assertNotIn("analisis_ids", respuesta.content.decode("utf-8"))
+
+    def test_dataset_investigador_ajeno_no_puede_exportar_ni_previsualizar(self):
+        self.auth(self.other)
+        for ruta, aceptado in (
+            (dataset_pdf(self.muestra.pk), "application/pdf"),
+            (dataset_html(self.muestra.pk), "text/html"),
+        ):
+            respuesta = self.client.get(ruta, HTTP_ACCEPT=aceptado)
+            self.assertEqual(respuesta.status_code, 404)
+            self.assertTrue(respuesta["Content-Type"].startswith("application/json"))
+
+    def test_dataset_admin_si_puede_exportar_datos_de_investigador(self):
+        self.auth(self.admin)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
+            respuesta = self.client.get(
+                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+            )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(len(render.call_args.args[0]), 2)
+
+    def test_dataset_sin_sesion_y_dataset_inexistente_devuelven_json_no_406(self):
+        self.assertEqual(
+            self.client.get(
+                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+            ).status_code,
+            401,
+        )
+        self.auth(self.owner)
+        respuesta = self.client.get(dataset_pdf(999999), HTTP_ACCEPT="application/pdf")
+        self.assertEqual(respuesta.status_code, 404)
+        self.assertTrue(respuesta["Content-Type"].startswith("application/json"))
+
+    def test_dataset_sin_analisis_devuelve_409_con_accept_pdf(self):
+        vacia = Muestra.objects.create(
+            fk_usuario=self.owner,
+            codigo="PDF-VACIA",
+            punto_monitoreo="Sin imágenes",
+            fecha_colecta=date(2026, 11, 10),
+        )
+        self.auth(self.owner)
+        respuesta = self.client.get(dataset_pdf(vacia.pk), HTTP_ACCEPT="application/pdf")
+        self.assertEqual(respuesta.status_code, 409)
+        self.assertTrue(respuesta["Content-Type"].startswith("application/json"))
+
+    def test_endpoint_anterior_tambien_corrige_accept_pdf_para_sesiones_viejas(self):
+        self.auth(self.owner)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock"):
+            respuesta = self.client.get(
+                PDF, {"analisis_ids": str(self.a1.pk)}, HTTP_ACCEPT="application/pdf"
+            )
+        self.assertEqual(respuesta.status_code, 200)
