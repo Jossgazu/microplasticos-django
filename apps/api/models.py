@@ -108,6 +108,12 @@ class Dataset(models.Model):
     id_dataset = models.AutoField(primary_key=True)
     fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
                                    related_name='datasets')
+    # Cada fila de DATASETM representa un lote de carga de una MUESTRA.
+    # Nullable para conservar datasets legacy de entrenamiento sin muestra.
+    fk_muestra = models.ForeignKey(
+        'Muestra', on_delete=models.PROTECT, db_column='id_muestra',
+        related_name='lotes_analisis', null=True, blank=True,
+    )
     nombre = models.CharField(max_length=80)
     version = models.CharField(max_length=20)
     descripcion = models.CharField(max_length=300, null=True, blank=True)
@@ -250,6 +256,12 @@ class Analisis(models.Model):
     id_analisis = models.AutoField(primary_key=True)
     fk_muestra = models.ForeignKey(Muestra, on_delete=models.PROTECT, db_column='id_muestra',
                                    related_name='analisis')
+    # Nullable mientras los clientes y procesos anteriores siguen creando
+    # ANALISIS vinculados únicamente a MUESTRA.
+    fk_dataset = models.ForeignKey(
+        Dataset, on_delete=models.PROTECT, db_column='id_dataset',
+        related_name='analisis', null=True, blank=True,
+    )
     fk_usuario = models.ForeignKey(Usuario, on_delete=models.PROTECT, db_column='id_usuario',
                                    related_name='analisis')
     # Entrenamiento.version admite 30 caracteres y también se almacena aquí.

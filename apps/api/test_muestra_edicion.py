@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from rest_framework import status
 
-from .models import Analisis, Muestra, Usuario
+from .models import Analisis, Dataset, Muestra, Usuario
 from .tests import APIBaseTestCase
 
 
@@ -20,10 +20,15 @@ class MuestraPropiaEdicionTests(APIBaseTestCase):
         cache.clear()
         self.client.force_authenticate(user=self.usuario)
         self.url = f"/api/v1/muestras/{self.muestra.pk}/"
+        self.dataset = Dataset.objects.create(
+            fk_muestra=self.muestra, fk_usuario=self.usuario,
+            nombre="Lote principal MOQ-2026-001", version="lote-edicion-1",
+        )
 
     def test_get_y_patch_actualizan_misma_muestra_y_conservan_analisis(self):
         analisis = Analisis.objects.create(
-            fk_usuario=self.usuario, fk_muestra=self.muestra, canal_led="BLANCO",
+            fk_usuario=self.usuario, fk_muestra=self.muestra, fk_dataset=self.dataset,
+            canal_led="BLANCO",
             modelo_version="yolo-v1", ruta_imagen_original="analisis/originales/muestra.png",
             estado="COMPLETADO",
         )
@@ -44,6 +49,7 @@ class MuestraPropiaEdicionTests(APIBaseTestCase):
         self.assertEqual(len(callbacks), 1)
         self.assertEqual(Muestra.objects.count(), 1)
         self.assertEqual(Analisis.objects.get(pk=analisis.pk).fk_muestra_id, self.muestra.pk)
+        self.assertEqual(Analisis.objects.get(pk=analisis.pk).fk_dataset_id, self.dataset.pk)
         self.assertEqual(Analisis.objects.get(pk=analisis.pk).ruta_imagen_original.name, "analisis/originales/muestra.png")
         self.assertEqual(self.client.get(self.url).data["results"]["punto_monitoreo"], "Calacoa")
 
@@ -86,16 +92,18 @@ class MuestraPropiaEdicionTests(APIBaseTestCase):
 
     def test_cache_listas_y_detalle_invalidado_al_confirmar_edicion(self):
         primero = self.client.get("/api/v1/datasets-analisis/")
-        detalle = self.client.get(f"/api/v1/datasets-analisis/{self.muestra.pk}/")
+        detalle = self.client.get(f"/api/v1/datasets-analisis/{self.dataset.pk}/")
+        self.assertEqual(primero.data["results"][0]["id_dataset"], self.dataset.pk)
         self.assertEqual(primero.data["results"][0]["codigo"], "MOQ-2026-001")
         self.assertEqual(detalle.data["results"]["punto_monitoreo"], "Carumas")
         with self.captureOnCommitCallbacks(execute=True):
             respuesta = self.client.patch(self.url, {"punto_monitoreo": "Nuevo sitio"}, format="json")
         self.assertEqual(respuesta.status_code, 200)
         nuevo = self.client.get("/api/v1/datasets-analisis/")
-        nuevo_detalle = self.client.get(f"/api/v1/datasets-analisis/{self.muestra.pk}/")
+        nuevo_detalle = self.client.get(f"/api/v1/datasets-analisis/{self.dataset.pk}/")
         self.assertEqual(nuevo.data["results"][0]["punto_monitoreo"], "Nuevo sitio")
         self.assertEqual(nuevo_detalle.data["results"]["punto_monitoreo"], "Nuevo sitio")
+        self.assertEqual(nuevo_detalle.data["results"]["id_dataset"], self.dataset.pk)
 
     def test_sin_cambios_de_esquema_swagger_incluye_metodos(self):
         esquema = self.client.get("/api/schema/", HTTP_ACCEPT="application/json").json()

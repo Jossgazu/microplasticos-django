@@ -1,4 +1,4 @@
-"""Contratos, aislamiento, paginación y caché de los lotes por Muestra."""
+"""Contratos, aislamiento, paginación y caché de DATASETM por lote."""
 
 import tempfile
 from datetime import date
@@ -10,7 +10,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from .models import Analisis, Muestra, Particula, Usuario
+from .models import Analisis, Dataset, Muestra, Particula, Usuario
 from .services.datasets_analisis import invalidar_datasets_analisis
 from .tasks import procesar_imagen
 from .tests import APIBaseTestCase, imagen_prueba
@@ -20,12 +20,24 @@ class DatasetsAnalisisTests(APIBaseTestCase):
     def setUp(self):
         super().setUp()
         self.client.force_authenticate(user=self.usuario)
+        self.dataset = self.crear_lote(self.muestra)
 
-    def crear_imagen(self, muestra=None, *, estado="COMPLETADO", indice=1, segmentada=True):
+    def crear_lote(self, muestra, *, nombre=None):
+        return Dataset.objects.create(
+            fk_muestra=muestra,
+            fk_usuario=muestra.fk_usuario,
+            nombre=nombre or f"Lote {muestra.codigo}",
+            version=f"lote-{Dataset.objects.count() + 1}",
+        )
+
+    def crear_imagen(self, muestra=None, *, dataset=None, estado="COMPLETADO", indice=1, segmentada=True):
         muestra = muestra or self.muestra
+        if dataset is None:
+            dataset = self.dataset if muestra.pk == self.muestra.pk else self.crear_lote(muestra)
         return Analisis.objects.create(
             fk_usuario=muestra.fk_usuario,
             fk_muestra=muestra,
+            fk_dataset=dataset,
             modelo_version="v1",
             canal_led="BLANCO",
             ruta_imagen_original=f"analisis/originales/{muestra.pk}-{indice}.png",
@@ -58,6 +70,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
         self.assertEqual(respuesta.data["count"], 1)
         lote = respuesta.data["results"][0]
+        self.assertEqual(lote["id_dataset"], self.dataset.pk)
         self.assertEqual(lote["id_muestra"], self.muestra.pk)
         self.assertEqual(lote["total_imagenes"], 2)
         self.assertEqual(lote["total_analisis"], 2)
@@ -73,7 +86,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             f"http://testserver/api/v1/private-media/analisis/{segunda.pk}/original/",
         )
 
-        detalle = self.client.get(f"/api/v1/datasets-analisis/{self.muestra.pk}/")
+        detalle = self.client.get(f"/api/v1/datasets-analisis/{self.dataset.pk}/")
         self.assertEqual(detalle.status_code, status.HTTP_200_OK)
         imagenes = detalle.data["results"]["analisis"]
         self.assertEqual(len(imagenes), 2)
@@ -99,10 +112,11 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             punto_monitoreo="Otro laboratorio",
             fecha_colecta=date(2026, 11, 1),
         )
-        self.crear_imagen(ajena)
+        imagen_ajena = self.crear_imagen(ajena)
+        lote_ajeno = imagen_ajena.fk_dataset
         self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
         self.assertEqual(
-            self.client.get(f"/api/v1/datasets-analisis/{ajena.pk}/").status_code,
+            self.client.get(f"/api/v1/datasets-analisis/{lote_ajeno.pk}/").status_code,
             status.HTTP_404_NOT_FOUND,
         )
         self.assertEqual(
@@ -128,7 +142,8 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         filtradas = self.client.get(f"/api/v1/admin/datasets-analisis/?usuario={otro.pk}")
         self.assertEqual(filtradas.data["count"], 1)
         self.assertEqual(filtradas.data["results"][0]["id_muestra"], ajena.pk)
-        detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{ajena.pk}/")
+        self.assertEqual(filtradas.data["results"][0]["id_dataset"], lote_ajeno.pk)
+        detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{lote_ajeno.pk}/")
         self.assertEqual(detalle.status_code, status.HTTP_200_OK)
         self.assertEqual(len(detalle.data["results"]["analisis"]), 1)
 
@@ -182,6 +197,15 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             format="json",
         )
         self.assertEqual(creada.status_code, status.HTTP_201_CREATED)
+        # Crear una MUESTRA sin un DATASETM no registra aún un lote.
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
+        lote = self.client.post(
+            "/api/v1/datasets-analisis/",
+            {"id_muestra": creada.data["results"]["id_muestra"]},
+            format="json",
+        )
+        self.assertEqual(lote.status_code, status.HTTP_201_CREATED, lote.data)
+        self.assertIn("id_dataset", lote.data["results"])
         self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 2)
 
         self.client.force_authenticate(user=admin)
@@ -290,6 +314,36 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             respuesta = self.client.get("/api/v1/datasets-analisis/")
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
         self.assertEqual(respuesta.data["count"], 1)
+
+    def test_dos_lotes_en_misma_muestra_se_listan_y_aislan_por_id_dataset(self):
+        primero = self.crear_imagen(indice=1)
+        otro_lote = self.crear_lote(self.muestra, nombre="Segundo lote de la muestra")
+        segundo = self.crear_imagen(dataset=otro_lote, indice=2, estado="ERROR")
+        self.crear_particula(primero)
+
+        listado = self.client.get("/api/v1/datasets-analisis/")
+        self.assertEqual(listado.status_code, 200)
+        self.assertEqual(listado.data["count"], 2)
+        self.assertEqual(
+            {item["id_dataset"] for item in listado.data["results"]},
+            {self.dataset.pk, otro_lote.pk},
+        )
+        self.assertEqual(
+            {item["id_muestra"] for item in listado.data["results"]},
+            {self.muestra.pk},
+        )
+        primero_detalle = self.client.get(f"/api/v1/datasets-analisis/{self.dataset.pk}/")
+        segundo_detalle = self.client.get(f"/api/v1/datasets-analisis/{otro_lote.pk}/")
+        self.assertEqual(
+            [item["id_analisis"] for item in primero_detalle.data["results"]["analisis"]],
+            [primero.pk],
+        )
+        self.assertEqual(
+            [item["id_analisis"] for item in segundo_detalle.data["results"]["analisis"]],
+            [segundo.pk],
+        )
+        self.assertEqual(primero_detalle.data["results"]["total_particulas"], 1)
+        self.assertEqual(segundo_detalle.data["results"]["total_particulas"], 0)
 
     def test_sin_jwt_retorna_401(self):
         self.client.force_authenticate(user=None)

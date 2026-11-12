@@ -47,6 +47,7 @@ class UsuarioAdmin(admin.ModelAdmin):
 class DatasetAdmin(admin.ModelAdmin):
     list_display = (
         "id_dataset",
+        "fk_muestra",
         "nombre",
         "version",
         "fk_usuario",
@@ -54,8 +55,8 @@ class DatasetAdmin(admin.ModelAdmin):
         "fecha_creacion",
     )
     list_filter = ("fecha_creacion",)
-    search_fields = ("nombre", "version", "fk_usuario__username")
-    list_select_related = ("fk_usuario",)
+    search_fields = ("nombre", "version", "fk_usuario__username", "fk_muestra__codigo")
+    list_select_related = ("fk_usuario", "fk_muestra")
     readonly_fields = ("fecha_creacion",)
 
 
@@ -116,6 +117,7 @@ class MuestraAdmin(admin.ModelAdmin):
 class AnalisisAdmin(admin.ModelAdmin):
     list_display = (
         "id_analisis",
+        "fk_dataset",
         "fk_muestra",
         "fk_usuario",
         "modelo_version",
@@ -125,12 +127,13 @@ class AnalisisAdmin(admin.ModelAdmin):
     )
     list_filter = ("estado", "canal_led", "fecha_analisis")
     search_fields = (
+        "fk_dataset__nombre",
         "fk_muestra__codigo",
         "fk_usuario__username",
         "modelo_version",
         "id_tarea",
     )
-    list_select_related = ("fk_muestra", "fk_usuario")
+    list_select_related = ("fk_dataset", "fk_muestra", "fk_usuario")
     readonly_fields = ("fecha_analisis",)
 
 

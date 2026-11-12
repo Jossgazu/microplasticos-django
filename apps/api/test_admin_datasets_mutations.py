@@ -37,21 +37,34 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
             fk_usuario=self.otra, codigo="AJENA-001", punto_monitoreo="Laguna",
             fecha_colecta=date(2026, 11, 1),
         )
+        self.dataset = self.crear_lote(self.muestra)
+        self.dataset_ajeno = self.crear_lote(self.ajena)
         self.admin = Usuario.objects.create_superuser(
             username="admin-mutaciones", email="admin-mutaciones@example.com",
             password="Clave2026!", nombres="Administrador", apellidos="Global",
         )
-        self.url = f"/api/v1/admin/datasets-analisis/{self.ajena.pk}/"
+        self.url = f"/api/v1/admin/datasets-analisis/{self.dataset_ajeno.pk}/"
         self.client.force_authenticate(user=self.admin)
+
+    def crear_lote(self, muestra, nombre=None):
+        return Dataset.objects.create(
+            fk_usuario=muestra.fk_usuario,
+            fk_muestra=muestra,
+            nombre=nombre or f"Lote {muestra.codigo}",
+            version=f"lote-{Dataset.objects.count() + 1}",
+        )
 
     def archivo(self, nombre, contenido=b"datos de imagen"):
         almacenamiento = Analisis._meta.get_field("ruta_imagen_original").storage
         return almacenamiento.save(nombre, ContentFile(contenido))
 
-    def analisis(self, muestra=None, estado="COMPLETADO", original=None, anotada=None):
+    def analisis(self, muestra=None, estado="COMPLETADO", original=None, anotada=None, dataset=None):
         muestra = muestra or self.ajena
+        if dataset is None:
+            dataset = self.dataset_ajeno if muestra.pk == self.ajena.pk else self.dataset
         return Analisis.objects.create(
             fk_muestra=muestra,
+            fk_dataset=dataset,
             fk_usuario=muestra.fk_usuario,
             modelo_version="v1",
             canal_led="BLANCO",
@@ -88,6 +101,7 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
             self.assertEqual(respuesta.status_code, 200, respuesta.data)
             registro = respuesta.data["results"]
             self.assertEqual(registro["codigo"], "AJENA-EDITADA")
+            self.assertEqual(registro["id_dataset"], self.dataset_ajeno.pk)
             self.assertEqual(registro["usuario"]["id_usuario"], self.otra.pk)
             self.assertEqual(registro["total_imagenes"], 1)
             self.assertEqual(len(registro["analisis"]), 1)
@@ -98,6 +112,7 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
         self.assertEqual(self.ajena.codigo, "AJENA-EDITADA")
         self.assertEqual(self.ajena.fk_usuario, self.otra)
         self.assertEqual(Analisis.objects.get(pk=fila.pk).fk_muestra_id, self.ajena.pk)
+        self.assertEqual(Analisis.objects.get(pk=fila.pk).fk_dataset_id, self.dataset_ajeno.pk)
 
         self.client.force_authenticate(user=self.otra)
         actualizado = self.client.get("/api/v1/datasets-analisis/")
@@ -146,13 +161,15 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
             respuesta = self.client.delete(self.url)
             self.assertEqual(respuesta.status_code, 200, respuesta.data)
             self.assertEqual(respuesta.data["results"], {
+                "id_dataset": self.dataset_ajeno.pk,
                 "id_muestra": self.ajena.pk,
                 "eliminado": True,
                 "analisis_eliminados": 2,
                 "particulas_eliminadas": 3,
                 "archivos_programados": 2,
             })
-            self.assertFalse(Muestra.objects.filter(pk=self.ajena.pk).exists())
+            self.assertFalse(Dataset.objects.filter(pk=self.dataset_ajeno.pk).exists())
+            self.assertTrue(Muestra.objects.filter(pk=self.ajena.pk).exists())
             self.assertFalse(Analisis.objects.filter(pk__in=[imagen1.pk, imagen2.pk]).exists())
             self.assertFalse(Particula.objects.filter(fk_analisis_id__in=[imagen1.pk, imagen2.pk]).exists())
             # Nunca borra archivos antes de confirmar la transacción.
@@ -162,6 +179,7 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
         self.assertFalse(almacenamiento.exists(original))
         self.assertFalse(almacenamiento.exists(anotada))
         self.assertTrue(Muestra.objects.filter(pk=self.muestra.pk).exists())
+        self.assertTrue(Dataset.objects.filter(pk=self.dataset.pk).exists())
 
         self.client.force_authenticate(user=self.otra)
         self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 0)
@@ -184,9 +202,10 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
         self.assertEqual(Analisis.objects.filter(fk_muestra=self.muestra).count(), 1)
 
         with self.captureOnCommitCallbacks(execute=True):
-            otro = self.client.delete(f"/api/v1/admin/datasets-analisis/{self.muestra.pk}/")
+            otro = self.client.delete(f"/api/v1/admin/datasets-analisis/{self.dataset.pk}/")
         self.assertEqual(otro.status_code, 200)
         self.assertFalse(almacenamiento.exists(compartido))
+        self.assertEqual(Muestra.objects.filter(pk__in=[self.muestra.pk, self.ajena.pk]).count(), 2)
 
     def test_no_elimina_archivos_de_datasets_zip_de_entrenamiento(self):
         compartido = self.archivo("analisis/originales/dataset-zip.zip")
@@ -221,6 +240,8 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["results"]["analisis_eliminados"], 0)
         self.assertEqual(response.data["results"]["archivos_programados"], 0)
+        self.assertTrue(Muestra.objects.filter(pk=self.ajena.pk).exists())
+        self.assertFalse(Dataset.objects.filter(pk=self.dataset_ajeno.pk).exists())
 
     def test_usuario_normal_no_puede_editar_ni_borrar_ni_ver_admin(self):
         for usuario in (self.usuario, self.otra):
@@ -243,20 +264,44 @@ class AdminDatasetsMutacionesTests(APIBaseTestCase):
                 with self.captureOnCommitCallbacks(execute=True):
                     respuesta = self.client.delete(self.url)
         self.assertEqual(respuesta.status_code, 200)
-        self.assertFalse(Muestra.objects.filter(pk=self.ajena.pk).exists())
+        self.assertTrue(Muestra.objects.filter(pk=self.ajena.pk).exists())
+        self.assertFalse(Dataset.objects.filter(pk=self.dataset_ajeno.pk).exists())
         self.assertTrue(almacenamiento.exists(original))
 
     def test_rollback_no_borra_filas_ni_archivos_ante_error_db(self):
         original = self.archivo("analisis/originales/rollback.png")
         fila = self.analisis(original=original)
         particula = self.particula(fila)
-        with patch.object(Muestra, "delete", side_effect=IntegrityError("fallo de BD")):
+        with patch.object(Dataset, "delete", side_effect=IntegrityError("fallo de BD")):
             respuesta = self.client.delete(self.url)
         self.assertEqual(respuesta.status_code, 409)
         self.assertTrue(Muestra.objects.filter(pk=self.ajena.pk).exists())
+        self.assertTrue(Dataset.objects.filter(pk=self.dataset_ajeno.pk).exists())
         self.assertTrue(Analisis.objects.filter(pk=fila.pk).exists())
         self.assertTrue(Particula.objects.filter(pk=particula.pk).exists())
         self.assertTrue(fila.ruta_imagen_original.storage.exists(original))
+
+    def test_eliminar_un_lote_no_elimina_otro_de_la_misma_muestra(self):
+        restante = self.crear_lote(self.ajena, nombre="Segundo lote de la misma muestra")
+        eliminado = self.analisis(original=self.archivo("analisis/originales/primero.jpg"))
+        conservado = self.analisis(
+            dataset=restante, original=self.archivo("analisis/originales/segundo.jpg")
+        )
+        self.particula(conservado)
+        with self.captureOnCommitCallbacks(execute=True):
+            respuesta = self.client.delete(self.url)
+        self.assertEqual(respuesta.status_code, 200, respuesta.data)
+        self.assertEqual(respuesta.data["results"]["id_dataset"], self.dataset_ajeno.pk)
+        self.assertFalse(Analisis.objects.filter(pk=eliminado.pk).exists())
+        self.assertTrue(Analisis.objects.filter(pk=conservado.pk, fk_dataset=restante).exists())
+        self.assertTrue(Muestra.objects.filter(pk=self.ajena.pk).exists())
+        self.assertTrue(Dataset.objects.filter(pk=restante.pk).exists())
+        detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{restante.pk}/")
+        self.assertEqual(detalle.status_code, 200)
+        self.assertEqual(
+            [item["id_analisis"] for item in detalle.data["results"]["analisis"]],
+            [conservado.pk],
+        )
 
     def test_schema_contiene_patch_y_delete(self):
         esquema = self.client.get("/api/schema/", HTTP_ACCEPT="application/json").json()
