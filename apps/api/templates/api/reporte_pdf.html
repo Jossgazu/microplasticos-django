@@ -83,7 +83,7 @@
     Emitido {{ fecha_emision }} &nbsp; | &nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
   </div>
 
-  <table class="masthead">
+  <table class="masthead" role="presentation">
     <tr>
       <td width="55%">
         <p class="brand">microplastscan</p>
@@ -101,7 +101,7 @@
   <p class="dek">Caracterización morfológica y visual de partículas detectadas en imágenes de la muestra {{ codigo }}.</p>
   <p class="document-state">Resultado generado por visión computacional. Requiere validación experta; no constituye identificación química del polímero.</p>
 
-  <table class="meta">
+  <table class="meta" role="presentation">
     <tr>
       <td><span class="label">MUESTRA / IDENTIFICADOR</span><span class="value">{{ codigo }}</span></td>
       <td><span class="label">LOTE DE ANÁLISIS</span><span class="value">
@@ -127,7 +127,7 @@
     <strong>Registro:</strong> Muestra #{{ id_muestra }}
   </p>
 
-  <table class="section-header">
+  <table class="section-header" role="presentation">
     <tr><td class="section-number">01</td><td class="section-title">Detalle de detecciones</td>
       <td class="section-aside">{{ total_particulas }} registros</td></tr>
   </table>
@@ -159,11 +159,11 @@
   <p class="empty">No se registraron detecciones en las imágenes incluidas. Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
   {% endif %}
 
-  <table class="section-header">
+  <table class="section-header" role="presentation">
     <tr><td class="section-number">02</td><td class="section-title">Resumen cuantitativo</td>
       <td class="section-aside">Conjunto completo del lote</td></tr>
   </table>
-  <table class="summary">
+  <table class="summary" role="presentation">
     <tr>
       <td><span class="number">{{ total_particulas }}</span><span class="label">Detecciones</span></td>
       <td><span class="number">{{ confianza_mediana }}</span><span class="label">Confianza mediana</span></td>
@@ -171,12 +171,12 @@
       <td><span class="number">{{ requieren_revision }}</span><span class="label">Revisión sugerida (&lt; 0,40)</span></td>
     </tr>
   </table>
-  <table class="columns">
+  <table class="columns" role="presentation">
     <tr>
       <td>
         <p class="minor-title">Distribución por forma</p>
         {% if distribucion %}
-        <table class="distribution">
+        <table class="distribution" role="presentation">
           {% for item in distribucion %}
           <tr>
             <td class="name">{{ item.forma }}</td>
@@ -190,7 +190,7 @@
       <td>
         <p class="minor-title">Clasificación cromática</p>
         {% if colores_resumen %}
-        <table class="distribution">
+        <table class="distribution" role="presentation">
           {% for item in colores_resumen %}
           <tr><td class="name">{{ item.color }}</td><td class="count">{{ item.total }}</td><td class="track-cell">detecciones</td></tr>
           {% endfor %}
@@ -201,12 +201,12 @@
   </table>
   <p class="caption">Las categorías de forma y color son atributos inferidos de la imagen. No representan composición química ni concentración en el aire.</p>
 
-  <table class="section-header">
+  <table class="section-header" role="presentation">
     <tr><td class="section-number">03</td><td class="section-title">Registro visual</td>
       <td class="section-aside">{{ total_imagenes }} imagen(es)</td></tr>
   </table>
   <p class="reading-note">Vistas de referencia incorporadas desde el almacenamiento del análisis, sin enlaces a medios privados. Cuando existe resultado anotado se usa como vista preferente.</p>
-  <table class="imagetable">
+  <table class="imagetable" role="presentation">
     {% for imagen in imagenes %}
       {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
       <td>
@@ -222,11 +222,11 @@
   </table>
 
   {% if total_imagenes > 4 %}<div style="page-break-before: always;"></div>{% endif %}
-  <table class="section-header">
+  <table class="section-header" role="presentation">
     <tr><td class="section-number">04</td><td class="section-title">Método y alcance</td>
       <td class="section-aside">Notas de interpretación</td></tr>
   </table>
-  <table class="technical-notes">
+  <table class="technical-notes" role="presentation">
     <tr><td class="term">Identificación</td><td>La forma (por ejemplo, fibra o fragmento) se estima con el modelo de visión computacional. La confirmación del material requiere un método analítico complementario; este informe no la acredita.</td></tr>
     <tr><td class="term">Dimensiones*</td><td>El área corresponde a la máscara de segmentación cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja delimitadora en los demás casos. La longitud de caja equivale al lado mayor de la caja multiplicado por la escala almacenada; no es la longitud real de una fibra.</td></tr>
     <tr><td class="term">Calibración*</td><td>Los tamaños dependen de la escala en µm por píxel configurada durante la inferencia. {% if sin_calibracion %}{{ sin_calibracion }} detección(es) no registraron escala individual, por lo que no se presenta longitud calculada para ellas.{% else %}Las detecciones incluidas tienen una escala individual registrada.{% endif %} No se ha certificado aquí la exactitud metrológica.</td></tr>
