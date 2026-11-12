@@ -1,7 +1,7 @@
-"""Consultas ligeras y caché del historial agrupado por muestra.
+"""Consultas ligeras y caché del historial agrupado por lotes DATASETM.
 
-Una Muestra es un conjunto lógico de imágenes; cada Analisis es una imagen.
-El Dataset de entrenamiento (ZIP) es otra entidad y no se modifica aquí.
+Muestra almacena la recolección ambiental; cada Dataset es un lote independiente
+de esa muestra y cada Analisis es una imagen procesada dentro del lote.
 """
 
 import hashlib
@@ -230,6 +230,158 @@ def imagenes_dataset(muestra, request):
     ]
 
 
+def lotes_con_totales(*, global_admin=False, usuario=None):
+    """DatasetM real, con 1 fila por lote incluso si comparte Muestra.
+
+    Todos los contadores se calculan en SQL, sin cargar las partículas.
+    DatasetM de entrenamiento antiguos (sin fk_muestra) no entran en el historial.
+    """
+    ultimo = Analisis.objects.filter(
+        fk_dataset_id=OuterRef("pk"),
+        fk_usuario_id=OuterRef("fk_usuario_id"),
+        fk_muestra_id=OuterRef("fk_muestra_id"),
+    ).order_by("-fecha_analisis", "-pk")
+    lotes = Dataset.objects.filter(fk_muestra__isnull=False).select_related(
+        "fk_muestra", "fk_usuario"
+    )
+    if not global_admin:
+        lotes = lotes.filter(fk_usuario=usuario)
+    de_su_lote = Q(
+        analisis__fk_usuario_id=F("fk_usuario_id"),
+        analisis__fk_muestra_id=F("fk_muestra_id"),
+    )
+    lotes = lotes.annotate(
+        imagenes_contadas=Count("analisis", filter=de_su_lote),
+        en_cola=Count("analisis", filter=de_su_lote & Q(analisis__estado="EN_COLA")),
+        en_proceso=Count("analisis", filter=de_su_lote & Q(analisis__estado="EN_PROCESO")),
+        completados=Count("analisis", filter=de_su_lote & Q(analisis__estado="COMPLETADO")),
+        errores=Count("analisis", filter=de_su_lote & Q(analisis__estado="ERROR")),
+        ultima_fecha=Max("analisis__fecha_analisis", filter=de_su_lote),
+        ultima_imagen_id=Subquery(ultimo.values("pk")[:1]),
+        ultima_imagen_estado=Subquery(ultimo.values("estado")[:1]),
+        ultima_imagen_original=Subquery(ultimo.values("ruta_imagen_original")[:1]),
+        ultima_imagen_anotada=Subquery(ultimo.values("ruta_imagen_segmentada")[:1]),
+    )
+    return lotes.annotate(
+        estado_dataset=Case(
+            When(imagenes_contadas=0, then=Value("SIN_IMAGENES")),
+            When(en_proceso__gt=0, then=Value("EN_PROCESO")),
+            When(en_cola__gt=0, then=Value("EN_COLA")),
+            When(imagenes_contadas=F("completados"), then=Value("COMPLETADO")),
+            When(imagenes_contadas=F("errores"), then=Value("ERROR")),
+            default=Value("PARCIAL"),
+            output_field=CharField(),
+        )
+    ).order_by("-fecha_creacion", "-pk")
+
+
+def totales_particulas_lotes(lotes):
+    """Una sola consulta de agregación para los lotes de la página."""
+    ids = [lote.pk for lote in lotes]
+    if not ids:
+        return {}
+    rows = (
+        Particula.objects.filter(
+            fk_analisis__fk_dataset_id__in=ids,
+            fk_analisis__fk_usuario_id=F("fk_analisis__fk_dataset__fk_usuario_id"),
+            fk_analisis__fk_muestra_id=F("fk_analisis__fk_dataset__fk_muestra_id"),
+        )
+        .values("fk_analisis__fk_dataset_id")
+        .annotate(total=Count("pk"))
+    )
+    return {row["fk_analisis__fk_dataset_id"]: row["total"] for row in rows}
+
+
+def resumen_lote(lote, request, total_particulas=0):
+    muestra = lote.fk_muestra
+    original = url_archivo(
+        request, lote.ultima_imagen_id, "original", lote.ultima_imagen_original
+    )
+    anotada = url_archivo(
+        request, lote.ultima_imagen_id, "anotada", lote.ultima_imagen_anotada
+    )
+    usuario = lote.fk_usuario
+    return {
+        "id_dataset": lote.pk,
+        "nombre": lote.nombre,
+        "version": lote.version,
+        "id_muestra": muestra.pk,
+        "codigo": muestra.codigo,
+        "punto_monitoreo": muestra.punto_monitoreo,
+        "latitud": str(muestra.latitud) if muestra.latitud is not None else None,
+        "longitud": str(muestra.longitud) if muestra.longitud is not None else None,
+        "fecha_colecta": muestra.fecha_colecta.isoformat(),
+        "observaciones": muestra.observaciones,
+        "fecha_registro": lote.fecha_creacion.isoformat(),
+        "total_imagenes": lote.imagenes_contadas,
+        "total_analisis": lote.imagenes_contadas,
+        "total_particulas": total_particulas,
+        "estado": lote.estado_dataset,
+        "estados": {
+            "EN_COLA": lote.en_cola,
+            "EN_PROCESO": lote.en_proceso,
+            "COMPLETADO": lote.completados,
+            "ERROR": lote.errores,
+        },
+        "ultima_fecha": lote.ultima_fecha.isoformat() if lote.ultima_fecha else None,
+        "preview_url": anotada or original,
+        "imagen_reciente": (
+            {
+                "id_analisis": lote.ultima_imagen_id,
+                "estado": lote.ultima_imagen_estado,
+                "fecha_analisis": lote.ultima_fecha.isoformat()
+                if lote.ultima_fecha else None,
+                "ruta_imagen_original": original,
+                "ruta_imagen_segmentada": anotada,
+            }
+            if lote.ultima_imagen_id else None
+        ),
+        "usuario": {
+            "id_usuario": usuario.pk,
+            "username": usuario.username,
+            "nombre_completo": f"{usuario.nombres} {usuario.apellidos}".strip(),
+            "email": usuario.email,
+        },
+    }
+
+
+def imagenes_lote(lote, request):
+    """Solo incluye análisis del lote, nunca otros de la misma muestra."""
+    registros = (
+        Analisis.objects.filter(
+            fk_dataset=lote, fk_muestra=lote.fk_muestra,
+            fk_usuario_id=lote.fk_usuario_id,
+        )
+        .annotate(total_particulas=Count("particulas"))
+        .order_by("-fecha_analisis", "-pk")
+    )
+    return [
+        {
+            "id_analisis": registro.pk,
+            "id_dataset": lote.pk,
+            "estado": registro.estado,
+            "modelo_version": registro.modelo_version,
+            "canal_led": registro.canal_led,
+            "fecha_analisis": registro.fecha_analisis.isoformat(),
+            "fecha_inicio_procesamiento": registro.fecha_inicio_procesamiento.isoformat()
+            if registro.fecha_inicio_procesamiento else None,
+            "fecha_fin_procesamiento": registro.fecha_fin_procesamiento.isoformat()
+            if registro.fecha_fin_procesamiento else None,
+            "tiempo_procesamiento_s": str(registro.tiempo_procesamiento_s)
+            if registro.tiempo_procesamiento_s is not None else None,
+            "error_procesamiento": registro.error_procesamiento,
+            "total_particulas": registro.total_particulas,
+            "ruta_imagen_original": url_archivo(
+                request, registro.pk, "original", registro.ruta_imagen_original.name
+            ),
+            "ruta_imagen_segmentada": url_archivo(
+                request, registro.pk, "anotada", registro.ruta_imagen_segmentada.name
+            ),
+        }
+        for registro in registros
+    ]
+
+
 class DatasetAnalisisEnProcesoError(ValueError):
     """No se puede eliminar un lote con tareas Celery pendientes o ejecutándose."""
 
@@ -308,6 +460,57 @@ def eliminar_dataset_analisis(id_muestra):
             lambda: _finalizar_eliminacion(id_usuario, tuple(archivos.values()))
         )
         return {
+            "id_muestra": id_muestra,
+            "eliminado": True,
+            "analisis_eliminados": len(ids),
+            "particulas_eliminadas": particulas_eliminadas,
+            "archivos_programados": len(archivos),
+        }
+
+
+def eliminar_lote_analisis(id_dataset):
+    """Borra SOLO un lote DATASETM; conserva la Muestra y sus otros lotes.
+
+    Las imágenes y partículas se retiran dentro de la transacción. Los archivos
+    físicos se eliminan tras el commit únicamente si no están referenciados.
+    """
+    with transaction.atomic():
+        lote = get_object_or_404(
+            Dataset.objects.select_for_update(), pk=id_dataset, fk_muestra__isnull=False
+        )
+        # Protege de cambios concurrentes entre la muestra y el lote en PG.
+        Muestra.objects.select_for_update().get(pk=lote.fk_muestra_id)
+        imagenes = list(
+            Analisis.objects.select_for_update()
+            .filter(fk_dataset=lote)
+            .order_by("pk")
+            .only("pk", "estado", "ruta_imagen_original", "ruta_imagen_segmentada")
+        )
+        if any(imagen.estado not in {"COMPLETADO", "ERROR"} for imagen in imagenes):
+            raise DatasetAnalisisEnProcesoError(
+                "Hay imágenes en cola o procesándose. Espera a que finalicen antes de eliminar."
+            )
+
+        archivos = {}
+        for imagen in imagenes:
+            for campo in (imagen.ruta_imagen_original, imagen.ruta_imagen_segmentada):
+                if campo.name:
+                    archivos[(id(campo.storage), campo.name)] = (campo.storage, campo.name)
+        ids = [imagen.pk for imagen in imagenes]
+        particulas_eliminadas = 0
+        if ids:
+            particulas_eliminadas, _ = Particula.objects.filter(
+                fk_analisis_id__in=ids
+            ).delete()
+            Analisis.objects.filter(pk__in=ids).delete()
+        id_usuario = lote.fk_usuario_id
+        id_muestra = lote.fk_muestra_id
+        lote.delete()
+        transaction.on_commit(
+            lambda: _finalizar_eliminacion(id_usuario, tuple(archivos.values()))
+        )
+        return {
+            "id_dataset": id_dataset,
             "id_muestra": id_muestra,
             "eliminado": True,
             "analisis_eliminados": len(ids),

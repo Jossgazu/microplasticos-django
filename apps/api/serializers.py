@@ -213,6 +213,9 @@ class DatasetAnalisisImagenRecienteSerializer(serializers.Serializer):
 
 class DatasetAnalisisResumenSerializer(serializers.Serializer):
     """Dataset de análisis = Muestra, diferente del Dataset ZIP de entrenamiento."""
+    id_dataset = serializers.IntegerField()
+    nombre = serializers.CharField()
+    version = serializers.CharField()
 
     id_muestra = serializers.IntegerField()
     codigo = serializers.CharField()
@@ -235,6 +238,7 @@ class DatasetAnalisisResumenSerializer(serializers.Serializer):
 
 class DatasetAnalisisImagenSerializer(serializers.Serializer):
     id_analisis = serializers.IntegerField()
+    id_dataset = serializers.IntegerField()
     estado = serializers.CharField()
     modelo_version = serializers.CharField()
     canal_led = serializers.CharField()
@@ -294,6 +298,7 @@ class ResumenAnalisisSerializer(serializers.Serializer):
 
 class AnalisisSerializer(serializers.ModelSerializer):
     muestra = MuestraResumenSerializer(source="fk_muestra", read_only=True)
+    id_dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True, allow_null=True)
     total_particulas = serializers.IntegerField(source="particulas.count", read_only=True)
     particulas = ParticulaSerializer(many=True, read_only=True)
     resumen = serializers.SerializerMethodField()
@@ -304,6 +309,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
         model = Analisis
         fields = (
             "id_analisis",
+            "id_dataset",
             "muestra",
             "modelo_version",
             "id_tarea",
@@ -363,12 +369,16 @@ class AnalisisCreateSerializer(serializers.ModelSerializer):
         queryset=Muestra.objects.all(), source="fk_muestra", required=False,
         write_only=True,
     )
+    dataset_id = serializers.PrimaryKeyRelatedField(
+        queryset=Dataset.objects.filter(fk_muestra__isnull=False),
+        source="fk_dataset", required=False, write_only=True,
+    )
     imagen = serializers.FileField(write_only=True, source="ruta_imagen_original")
     canal_led = serializers.CharField(max_length=20, default="BLANCO")
 
     class Meta:
         model = Analisis
-        fields = ("muestra", "muestra_id", "canal_led", "imagen")
+        fields = ("muestra", "muestra_id", "dataset_id", "canal_led", "imagen")
 
     def _validar_propietario(self, muestra):
         request = self.context.get("request")
@@ -392,6 +402,15 @@ class AnalisisCreateSerializer(serializers.ModelSerializer):
         if self.initial_data.get("muestra") and self.initial_data.get("muestra_id"):
             raise serializers.ValidationError(
                 {"muestra": "Use solo uno de los campos muestra o muestra_id."}
+            )
+        dataset = attrs.get("fk_dataset")
+        muestra = attrs.get("fk_muestra")
+        if dataset and (
+            dataset.fk_muestra_id != muestra.pk
+            or dataset.fk_usuario_id != self.context["request"].user.pk
+        ):
+            raise serializers.ValidationError(
+                {"dataset_id": "El dataset no pertenece a esta muestra o usuario."}
             )
         return attrs
 
@@ -584,7 +603,9 @@ class EntrenamientoSerializer(serializers.ModelSerializer):
 
 
 class EntrenamientoCreateSerializer(serializers.Serializer):
-    dataset_id = serializers.PrimaryKeyRelatedField(queryset=Dataset.objects.all(), source="fk_dataset")
+    dataset_id = serializers.PrimaryKeyRelatedField(
+        queryset=Dataset.objects.filter(fk_muestra__isnull=True), source="fk_dataset"
+    )
     epocas = serializers.IntegerField(min_value=1, max_value=300, default=50)
 
     def validate_dataset_id(self, dataset):

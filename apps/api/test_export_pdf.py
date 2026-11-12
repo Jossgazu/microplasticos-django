@@ -11,7 +11,7 @@ from PIL import Image
 from pypdf import PdfReader
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Muestra, Particula, Rol, Usuario
+from .models import Analisis, Dataset, Muestra, Particula, Rol, Usuario
 
 PDF = "/api/v1/resultados/exportar/pdf/"
 HTML = "/api/v1/resultados/exportar/vista-previa/"
@@ -46,12 +46,16 @@ class ExportacionPdfTests(TestCase):
             fk_usuario=cls.owner, codigo="PDF-01", punto_monitoreo="Moquegua <script>alert(1)</script>",
             fecha_colecta=date(2026, 11, 10),
         )
-        cls.a1 = Analisis.objects.create(
+        cls.dataset = Dataset.objects.create(
             fk_usuario=cls.owner, fk_muestra=cls.muestra,
+            nombre="Lote PDF-01", version="lote-pdf-01",
+        )
+        cls.a1 = Analisis.objects.create(
+            fk_usuario=cls.owner, fk_muestra=cls.muestra, fk_dataset=cls.dataset,
             modelo_version="YOLO11-seg", canal_led="AZUL", estado="COMPLETADO",
         )
         cls.a2 = Analisis.objects.create(
-            fk_usuario=cls.owner, fk_muestra=cls.muestra,
+            fk_usuario=cls.owner, fk_muestra=cls.muestra, fk_dataset=cls.dataset,
             modelo_version="v2", canal_led="BLANCO", estado="COMPLETADO",
         )
         cls.particula = Particula.objects.create(
@@ -138,6 +142,10 @@ class ExportacionPdfTests(TestCase):
         )
         distinto = Analisis.objects.create(
             fk_usuario=self.owner, fk_muestra=otra,
+            fk_dataset=Dataset.objects.create(
+                fk_usuario=self.owner, fk_muestra=otra,
+                nombre="Otro lote PDF", version="lote-pdf-02",
+            ),
             modelo_version="v3", canal_led="BLANCO", estado="COMPLETADO",
         )
         self.auth(self.owner)
@@ -171,7 +179,7 @@ class ExportacionPdfTests(TestCase):
         self.auth(self.owner)
         # Reproduce el Accept del navegador que antes provocaba HTTP 406.
         respuesta = self.client.get(
-            dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+            dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf"
         )
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta["Content-Type"], "application/pdf")
@@ -188,7 +196,7 @@ class ExportacionPdfTests(TestCase):
         self.auth(self.owner)
         with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
             respuesta = self.client.get(
-                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+                dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf"
             )
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(
@@ -199,7 +207,7 @@ class ExportacionPdfTests(TestCase):
     def test_dataset_vista_html_acepta_accept_text_html_y_usa_misma_plantilla(self):
         self.auth(self.owner)
         respuesta = self.client.get(
-            dataset_html(self.muestra.pk), HTTP_ACCEPT="text/html"
+            dataset_html(self.dataset.pk), HTTP_ACCEPT="text/html"
         )
         self.assertEqual(respuesta.status_code, 200)
         self.assertTrue(respuesta["Content-Type"].startswith("text/html"))
@@ -211,8 +219,8 @@ class ExportacionPdfTests(TestCase):
     def test_dataset_investigador_ajeno_no_puede_exportar_ni_previsualizar(self):
         self.auth(self.other)
         for ruta, aceptado in (
-            (dataset_pdf(self.muestra.pk), "application/pdf"),
-            (dataset_html(self.muestra.pk), "text/html"),
+            (dataset_pdf(self.dataset.pk), "application/pdf"),
+            (dataset_html(self.dataset.pk), "text/html"),
         ):
             respuesta = self.client.get(ruta, HTTP_ACCEPT=aceptado)
             self.assertEqual(respuesta.status_code, 404)
@@ -222,7 +230,7 @@ class ExportacionPdfTests(TestCase):
         self.auth(self.admin)
         with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
             respuesta = self.client.get(
-                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+                dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf"
             )
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(len(render.call_args.args[0]), 2)
@@ -230,7 +238,7 @@ class ExportacionPdfTests(TestCase):
     def test_dataset_sin_sesion_y_dataset_inexistente_devuelven_json_no_406(self):
         self.assertEqual(
             self.client.get(
-                dataset_pdf(self.muestra.pk), HTTP_ACCEPT="application/pdf"
+                dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf"
             ).status_code,
             401,
         )
@@ -246,10 +254,34 @@ class ExportacionPdfTests(TestCase):
             punto_monitoreo="Sin imágenes",
             fecha_colecta=date(2026, 11, 10),
         )
+        dataset_vacio = Dataset.objects.create(
+            fk_usuario=self.owner, fk_muestra=vacia,
+            nombre="Lote PDF sin imágenes", version="lote-pdf-vacio",
+        )
         self.auth(self.owner)
-        respuesta = self.client.get(dataset_pdf(vacia.pk), HTTP_ACCEPT="application/pdf")
+        respuesta = self.client.get(dataset_pdf(dataset_vacio.pk), HTTP_ACCEPT="application/pdf")
         self.assertEqual(respuesta.status_code, 409)
         self.assertTrue(respuesta["Content-Type"].startswith("application/json"))
+
+    def test_pdf_dos_datasets_de_una_misma_muestra_exportan_solo_sus_imagenes(self):
+        segundo = Dataset.objects.create(
+            fk_usuario=self.owner, fk_muestra=self.muestra,
+            nombre="Segundo lote PDF-01", version="lote-pdf-segundo",
+        )
+        imagen_segunda = Analisis.objects.create(
+            fk_usuario=self.owner, fk_muestra=self.muestra, fk_dataset=segundo,
+            modelo_version="modelo-segundo", canal_led="BLANCO", estado="COMPLETADO",
+        )
+        self.auth(self.owner)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
+            primero = self.client.get(dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf")
+            self.assertEqual(primero.status_code, 200)
+            self.assertEqual(
+                [fila.pk for fila in render.call_args.args[0]], [self.a1.pk, self.a2.pk],
+            )
+            otro = self.client.get(dataset_pdf(segundo.pk), HTTP_ACCEPT="application/pdf")
+            self.assertEqual(otro.status_code, 200)
+            self.assertEqual([fila.pk for fila in render.call_args.args[0]], [imagen_segunda.pk])
 
     def test_endpoint_anterior_tambien_corrige_accept_pdf_para_sesiones_viejas(self):
         self.auth(self.owner)

@@ -154,12 +154,12 @@ En Swagger, pulsa **Authorize** e introduce `Bearer <access>` para consumir los 
 | GET | `/api/v1/auth/perfil/` | Devuelve el usuario autenticado. |
 | POST | `/api/v1/auth/cerrar-sesion/` | Invalida el token de refresco. |
 | GET/POST | `/api/v1/muestras/` | Lista o registra muestras. |
-| GET | `/api/v1/datasets-analisis/` | Lista paginada de datasets de análisis del usuario; un dataset agrupa sus imágenes por muestra. |
-| GET | `/api/v1/datasets-analisis/{id}/` | Detalle de un dataset con imágenes originales/anotadas y estados individuales. |
-| GET | `/api/v1/datasets-analisis/{id}/reporte/pdf/` | Exporta informe PDF de todo el dataset de análisis, identificado por `id_muestra`. |
+| GET/POST | `/api/v1/datasets-analisis/` | Lista lotes independientes DATASETM o crea uno para una muestra (`id_muestra`, `clave_lote`). |
+| GET | `/api/v1/datasets-analisis/{id_dataset}/` | Detalle del lote con solo sus imágenes originales/anotadas y estados individuales. |
+| GET | `/api/v1/datasets-analisis/{id_dataset}/reporte/pdf/` | PDF de todas las imágenes de un único lote DATASETM. |
 | GET | `/api/v1/datasets-analisis/{id}/reporte/vista-previa/` | Presenta la misma plantilla del informe en HTML. |
 | GET/POST | `/api/v1/analisis/` | Consulta el historial o ejecuta un análisis multipart. |
-| GET | `/api/v1/analisis/{id}/` | Devuelve detalle, resumen y partículas. |
+| GET | `/api/v1/analisis/{id}/` | Devuelve detalle, resumen, `id_dataset` y partículas. |
 | GET | `/api/v1/analisis/{id}/reporte/` | Devuelve el reporte consolidado. |
 | GET | `/api/v1/resultados/exportar/` | Exporta resultados CSV. |
 | GET/POST | `/api/v1/admin/usuarios/` | Lista o crea cuentas; requiere rol administrador. |
@@ -281,6 +281,57 @@ npm run dev -- --host 127.0.0.1 --port 7100
 
 El frontend usa `VITE_API_URL` si se define; en desarrollo, las rutas `/api` y `/media` se proxyfican a Django. Incluye registro/login, muestras, lotes de imágenes, reintentos, reportes, historial, CSV y administración.
 
+## Lotes independientes de análisis (Plan B)
+
+La muestra representa una recolección ambiental (ubicación, fecha y código).
+Cada carga de imágenes crea **un nuevo DATASETM**, con clave `id_dataset` y
+`id_muestra` como FK. Una misma muestra puede tener tantos lotes como cargas;
+cada `ANALISIS` conserva `id_muestra` y tiene además `id_dataset`, mientras que
+`PARTICULA` se relaciona con cada análisis.
+
+Para un lote nuevo, primero se ejecuta:
+
+```http
+POST /api/v1/datasets-analisis/
+Content-Type: application/json
+Authorization: Bearer <access>
+
+{"id_muestra": 42, "clave_lote": "89de50e4-33d9-4a04-bdf5-fd02c5bffb72"}
+```
+
+El backend devuelve `results.id_dataset`. El frontend lo guarda junto a la
+sesión del lote, y en cada `POST /api/v1/analisis/` envía `muestra` junto a
+`dataset_id`. La clave UUID es idempotente: reenviar la misma creación devuelve
+el lote existente sin duplicarlo. Un cliente antiguo que suba una sola imagen
+sin `dataset_id` obtiene un lote propio de una imagen.
+
+La migración `0012_dataset_batch_links` **no borra** las tablas ni medios
+anteriores. Vincula cada muestra histórica con un lote `Histórico · <código>`,
+incluidas las muestras vacías, y asocia los análisis previos a ese lote. No se
+pueden inferir cargas históricas separadas si antes no se guardaban sus IDs;
+por eso el agrupador histórico es uno por muestra. Los vínculos legacy de
+`IMAGEN` y `ENTRENAMIENTO` se preservan y sus datasets mantienen `id_muestra` NULL.
+
+**Antes de desplegar:** hacer copia de PostgreSQL y del volumen `media`,
+desplegar el backend con la migración antes del frontend. En Dokploy el CMD
+actual aplica `manage.py migrate` al iniciar el contenedor. Comprobar después:
+
+```sql
+SELECT d.id_dataset, d.id_muestra, m.codigo, d.nombre,
+       COUNT(a.id_analisis) AS imagenes_reales
+FROM "DATASETM" d
+JOIN "MUESTRA" m ON m.id_muestra = d.id_muestra
+LEFT JOIN "ANALISIS" a ON a.id_dataset = d.id_dataset
+GROUP BY d.id_dataset, d.id_muestra, m.codigo, d.nombre
+ORDER BY d.id_dataset;
+```
+
+Para confirmar que no faltan relaciones:
+
+```sql
+SELECT COUNT(*) FROM "ANALISIS" WHERE id_dataset IS NULL;
+```
+
 ## Informes PDF estandarizados
 
 La exportación PDF **se genera en Django**, no mediante `window.print()` ni `Ctrl+P`.
@@ -292,16 +343,16 @@ mantiene como exportación de datos independiente.
 
 Las rutas canónicas requieren `Authorization: Bearer <access_token>`:
 
-- `GET /api/v1/datasets-analisis/12/reporte/pdf/` descarga el PDF completo de
-  la muestra `id_muestra=12`, incluyendo **todos** sus análisis.
+- `GET /api/v1/datasets-analisis/12/reporte/pdf/` descarga el PDF completo del
+  dataset `id_dataset=12`, incluyendo **solo los análisis de ese lote**.
 - `GET /api/v1/datasets-analisis/12/reporte/vista-previa/` entrega la plantilla
   HTML de ese mismo dataset para comprobar los estilos.
 
 El usuario investigador solo puede exportar sus datasets de análisis y el
 administrador también los de otros usuarios. No se construyen listas de IDs de
-imágenes en el frontend; la relación `Muestra -> Analisis -> Particula` se recorre
-en Django. `Dataset` identifica los archivos ZIP del entrenamiento YOLO, que
-no son el agrupador de los reportes de detecciones. Las miniaturas se leen del
+imágenes en el frontend; la relación `Muestra -> DATASETM -> Analisis -> Particula`
+se recorre en Django. Los datasets ZIP históricos permanecen accesibles en el
+endpoint legacy `/api/v1/admin/datasets/`, separados de los lotes. Las miniaturas se leen del
 storage privado del servidor sin compartir enlaces ni credenciales en el PDF.
 
 Las rutas anteriores `/resultados/exportar/pdf/?analisis_ids=...` y

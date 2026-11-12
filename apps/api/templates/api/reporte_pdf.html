@@ -67,6 +67,7 @@
 
   <p class="eyebrow">RESULTADO DE VISIÓN COMPUTACIONAL</p>
   <h1>Reporte de detecciones</h1>
+  {% if dataset_id %}<p class="subtitle"><strong>Dataset #{{ dataset_id }}</strong>{% if dataset_nombre %} · {{ dataset_nombre }}{% endif %}</p>{% endif %}
   <p class="subtitle">Muestra {{ codigo }} · Imágenes: {{ total_imagenes }} · Emitido {{ fecha_emision }}</p>
 
   <table class="meta">

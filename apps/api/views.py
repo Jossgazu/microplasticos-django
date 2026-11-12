@@ -1,11 +1,11 @@
 import csv
 import json
 import logging
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, Max, Sum
+from django.db.models import Avg, Count, F, Max, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
@@ -57,12 +57,12 @@ from .services.datasets_analisis import (
     ESTADOS_DATASET,
     DatasetAnalisisEnProcesoError,
     datasets_analisis_en_cache,
-    eliminar_dataset_analisis,
-    imagenes_dataset,
+    eliminar_lote_analisis,
+    imagenes_lote,
     invalidar_datasets_analisis,
-    muestras_con_totales,
-    resumen_dataset,
-    totales_particulas,
+    lotes_con_totales,
+    resumen_lote,
+    totales_particulas_lotes,
 )
 from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
 from .services.historial import historial_en_cache, invalidar_historial
@@ -413,6 +413,7 @@ class AnalisisListCreateView(StandardAPIView):
         parameters=[
             OpenApiParameter("estado", str),
             OpenApiParameter("muestra", int, description="ID de la muestra."),
+            OpenApiParameter("dataset", int, description="ID del lote DATASETM."),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
         ],
@@ -433,6 +434,9 @@ class AnalisisListCreateView(StandardAPIView):
         muestra = request.query_params.get("muestra")
         if muestra:
             analisis = analisis.filter(fk_muestra_id=muestra)
+        dataset = request.query_params.get("dataset")
+        if dataset:
+            analisis = analisis.filter(fk_dataset_id=dataset)
 
         fecha_desde = request.query_params.get("fecha_desde")
         if fecha_desde:
@@ -485,9 +489,22 @@ class AnalisisListCreateView(StandardAPIView):
         if not serializer.is_valid():
             return self.error(formato_errores(serializer), status=status.HTTP_400_BAD_REQUEST)
 
+        lote = serializer.validated_data.get("fk_dataset")
+        if lote is None:
+            # Compatibilidad con clientes que aún envían una imagen suelta sin
+            # dataset_id. Cada envío independiente constituye su propio lote.
+            muestra = serializer.validated_data["fk_muestra"]
+            lote = Dataset.objects.create(
+                fk_muestra=muestra,
+                fk_usuario=request.user,
+                nombre=f"Imagen individual · {muestra.codigo}"[:80],
+                version="lote-" + uuid4().hex[:15],
+                descripcion="Lote individual creado por cliente antiguo",
+            )
         try:
             analisis = serializer.save(
                 fk_usuario=request.user,
+                fk_dataset=lote,
                 # Muestra inmediatamente la versión elegida, también mientras
                 # Celery mantiene la imagen en cola; el worker deja luego la
                 # versión realmente utilizada en el registro definitivo.
@@ -503,6 +520,7 @@ class AnalisisListCreateView(StandardAPIView):
                 "El servidor no pudo guardar la imagen. Comprueba el almacenamiento.",
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        Dataset.objects.filter(pk=lote.pk).update(total_imagenes=F("total_imagenes") + 1)
         invalidar_historial(request.user.pk)
         invalidar_datasets_analisis(request.user.pk)
         if settings.ANALISIS_ASINCRONO:
@@ -585,7 +603,7 @@ class DatasetsAnalisisListView(StandardAPIView):
     @extend_schema(
         tags=["Datasets de análisis"],
         operation_id="datasets_analisis_list",
-        summary="Listar lotes de imágenes del usuario agrupados por muestra",
+        summary="Listar datasets (lotes independientes) del usuario",
         parameters=[
             OpenApiParameter("page", int, description="Página; también se acepta p."),
             OpenApiParameter("page_size", int, description="Entre 1 y 100, por defecto 6."),
@@ -622,30 +640,34 @@ class DatasetsAnalisisListView(StandardAPIView):
             return self.error("usuario debe ser un ID numérico.", status=status.HTTP_400_BAD_REQUEST)
 
         def calcular():
-            muestras = muestras_con_totales(global_admin=self.global_admin, usuario=request.user)
+            lotes = lotes_con_totales(global_admin=self.global_admin, usuario=request.user)
             if request.query_params.get("codigo"):
-                muestras = muestras.filter(codigo__icontains=request.query_params["codigo"])
+                lotes = lotes.filter(
+                    fk_muestra__codigo__icontains=request.query_params["codigo"]
+                )
             if request.query_params.get("punto_monitoreo"):
-                muestras = muestras.filter(
-                    punto_monitoreo__icontains=request.query_params["punto_monitoreo"]
+                lotes = lotes.filter(
+                    fk_muestra__punto_monitoreo__icontains=request.query_params["punto_monitoreo"]
                 )
             if fechas:
-                muestras = muestras.filter(**fechas)
+                lotes = lotes.filter(**{
+                    f"fk_muestra__{clave}": valor for clave, valor in fechas.items()
+                })
             if estado:
-                muestras = muestras.filter(estado_dataset=estado)
+                lotes = lotes.filter(estado_dataset=estado)
             if usuario and self.global_admin:
-                muestras = muestras.filter(fk_usuario_id=int(usuario))
+                lotes = lotes.filter(fk_usuario_id=int(usuario))
 
             paginator = PaginacionDatasetsAnalisis()
-            pagina = paginator.paginate_queryset(muestras, request, view=self)
-            totales = totales_particulas(pagina)
+            pagina = paginator.paginate_queryset(lotes, request, view=self)
+            totales = totales_particulas_lotes(pagina)
             return {
                 "count": paginator.page.paginator.count,
                 "next": paginator.get_next_link(),
                 "previous": paginator.get_previous_link(),
                 "results": [
-                    resumen_dataset(muestra, request, totales.get(muestra.pk, 0))
-                    for muestra in pagina
+                    resumen_lote(lote, request, totales.get(lote.pk, 0))
+                    for lote in pagina
                 ],
             }
 
@@ -653,6 +675,71 @@ class DatasetsAnalisisListView(StandardAPIView):
             request, global_admin=self.global_admin, calcular=calcular
         )
         return Response({"success": True, "status": 200, **datos})
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        summary="Crear un lote de imágenes independiente para una muestra existente",
+        operation_id="datasets_analisis_crear_lote",
+        request={"application/json": {
+            "type": "object", "required": ["id_muestra"],
+            "properties": {
+                "id_muestra": {"type": "integer"},
+                "nombre": {"type": "string", "maxLength": 80},
+                "clave_lote": {"type": "string", "format": "uuid"},
+            },
+        }},
+        responses={201: DatasetAnalisisResumenSerializer, 200: DatasetAnalisisResumenSerializer},
+    )
+    def post(self, request):
+        """Un lote nuevo por flujo; `clave_lote` permite repetir POST sin duplicar."""
+        if not isinstance(request.data, dict):
+            return self.error("Se esperaba un objeto JSON.", status=status.HTTP_400_BAD_REQUEST)
+        desconocidos = set(request.data) - {"id_muestra", "nombre", "clave_lote"}
+        if desconocidos:
+            return self.error("La solicitud contiene campos no permitidos.", status=status.HTTP_400_BAD_REQUEST)
+        id_muestra = request.data.get("id_muestra")
+        if (isinstance(id_muestra, bool) or not isinstance(id_muestra, int)
+                or id_muestra <= 0):
+            return self.error("id_muestra debe ser un entero positivo.", status=status.HTTP_400_BAD_REQUEST)
+        nombre = request.data.get("nombre", "")
+        if not isinstance(nombre, str) or len(nombre.strip()) > 80:
+            return self.error("nombre debe tener como máximo 80 caracteres.", status=status.HTTP_400_BAD_REQUEST)
+        clave = request.data.get("clave_lote")
+        if clave is not None:
+            try:
+                if not isinstance(clave, str):
+                    raise ValueError("Se esperaba un UUID.")
+                clave = UUID(clave)
+            except (ValueError, AttributeError):
+                return self.error("clave_lote debe ser un UUID válido.", status=status.HTTP_400_BAD_REQUEST)
+        version = "lote-" + (clave.hex if clave else uuid4().hex)[:15]
+
+        with transaction.atomic():
+            muestra = get_object_or_404(
+                Muestra.objects.select_for_update(), pk=id_muestra, fk_usuario=request.user
+            )
+            existente = Dataset.objects.filter(
+                fk_muestra=muestra, fk_usuario=request.user, version=version,
+            ).first()
+            if existente:
+                nuevo = False
+                lote = existente
+            else:
+                lote = Dataset.objects.create(
+                    fk_muestra=muestra,
+                    fk_usuario=request.user,
+                    nombre=nombre.strip() or f"Lote · {muestra.codigo}"[:80],
+                    version=version,
+                    descripcion="Lote de análisis de imágenes de microplásticos",
+                )
+                nuevo = True
+
+        invalidar_datasets_analisis(request.user.pk)
+        lote = get_object_or_404(lotes_con_totales(usuario=request.user), pk=lote.pk)
+        return self.response(
+            resumen_lote(lote, request),
+            status=status.HTTP_201_CREATED if nuevo else status.HTTP_200_OK,
+        )
 
 
 class DatasetsAnalisisDetailView(StandardAPIView):
@@ -662,18 +749,18 @@ class DatasetsAnalisisDetailView(StandardAPIView):
     @extend_schema(
         tags=["Datasets de análisis"],
         operation_id="datasets_analisis_detail",
-        summary="Ver imágenes y totales de una muestra sin cargar cada partícula",
+        summary="Ver imágenes y totales de un dataset sin cargar cada partícula",
         responses={200: DatasetAnalisisDetalleSerializer, 404: None},
     )
     def get(self, request, pk):
         def calcular():
-            muestra = get_object_or_404(
-                muestras_con_totales(global_admin=self.global_admin, usuario=request.user),
+            lote = get_object_or_404(
+                lotes_con_totales(global_admin=self.global_admin, usuario=request.user),
                 pk=pk,
             )
-            totales = totales_particulas([muestra])
-            datos = resumen_dataset(muestra, request, totales.get(pk, 0))
-            datos["analisis"] = imagenes_dataset(muestra, request)
+            totales = totales_particulas_lotes([lote])
+            datos = resumen_lote(lote, request, totales.get(pk, 0))
+            datos["analisis"] = imagenes_lote(lote, request)
             return datos
 
         datos = datasets_analisis_en_cache(
@@ -685,6 +772,9 @@ class DatasetsAnalisisDetailView(StandardAPIView):
 class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
     permission_classes = [IsAuthenticated, EsAdministrador]
     global_admin = True
+    # La creación de lotes se realiza exclusivamente por la API de usuario.
+    # Evita duplicar el operationId OpenAPI heredado de POST.
+    http_method_names = ["get", "head", "options"]
 
     @extend_schema(
         tags=["Administración", "Datasets de análisis"],
@@ -711,7 +801,7 @@ class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
     @extend_schema(
         tags=["Administración", "Datasets de análisis"],
         operation_id="admin_datasets_analisis_detail",
-        summary="Ver imágenes de cualquier usuario por ID de muestra",
+        summary="Ver imágenes de cualquier usuario por ID de dataset",
         responses={200: DatasetAnalisisDetalleSerializer, 404: None},
     )
     def get(self, request, pk):
@@ -726,7 +816,12 @@ class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
     )
     def patch(self, request, pk):
         with transaction.atomic():
-            muestra = get_object_or_404(Muestra.objects.select_for_update(), pk=pk)
+            lote = get_object_or_404(
+                Dataset.objects.select_for_update(), pk=pk, fk_muestra__isnull=False,
+            )
+            muestra = get_object_or_404(
+                Muestra.objects.select_for_update(), pk=lote.fk_muestra_id
+            )
             serializer = MuestraAdminActualizarSerializer(
                 muestra, data=request.data, partial=True
             )
@@ -740,11 +835,11 @@ class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
 
         # Regresa el mismo formato que GET /<id>/, actualizado desde PostgreSQL.
         actualizado = get_object_or_404(
-            muestras_con_totales(global_admin=True), pk=pk
+            lotes_con_totales(global_admin=True), pk=pk
         )
-        totales = totales_particulas([actualizado])
-        resultado = resumen_dataset(actualizado, request, totales.get(pk, 0))
-        resultado["analisis"] = imagenes_dataset(actualizado, request)
+        totales = totales_particulas_lotes([actualizado])
+        resultado = resumen_lote(actualizado, request, totales.get(pk, 0))
+        resultado["analisis"] = imagenes_lote(actualizado, request)
         return self.response(resultado)
 
     @extend_schema(
@@ -753,17 +848,18 @@ class AdminDatasetsAnalisisDetailView(DatasetsAnalisisDetailView):
         summary="Eliminar un lote terminado, sus análisis, partículas y archivos propios",
         description=(
             "Rechaza con HTTP 409 los lotes con análisis EN_COLA o EN_PROCESO. "
-            "Elimina Particula, Analisis y Muestra en una transacción. Tras el commit "
+            "Elimina Particula, Analisis y Dataset en una transacción. "
+            "Conserva Muestra y sus otros lotes. Tras el commit "
             "invalida los cachés y elimina imágenes originales/anotadas que no "
             "estén referenciadas en otras tablas; si falla el storage, registra "
-            "el error para limpieza posterior. No afecta datasets ZIP de entrenamiento."
+            "el error para limpieza posterior."
         ),
         request=None,
         responses={200: None, 404: None, 409: None},
     )
     def delete(self, request, pk):
         try:
-            resultado = eliminar_dataset_analisis(pk)
+            resultado = eliminar_lote_analisis(pk)
         except DatasetAnalisisEnProcesoError as exc:
             return self.error(str(exc), status=status.HTTP_409_CONFLICT)
         except (ProtectedError, IntegrityError):
@@ -946,10 +1042,17 @@ class ResultadosExportarPdfView(StandardAPIView):
                 "Seleccione análisis de una misma muestra para el informe PDF.",
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # El enlace legacy no debe volver a mezclar lotes diferentes aunque
+        # ambos procedan de la misma Muestra. Exportar siempre por DATASETM.
+        if len({item.fk_dataset_id for item in analisis}) > 1:
+            return self.error(
+                "No se pueden combinar análisis de datasets diferentes en un PDF.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return self._respuesta_informe(analisis)
 
-    def _respuesta_informe(self, analisis):
+    def _respuesta_informe(self, analisis, *, id_lote=None):
         if self.formato == "html":
             try:
                 respuesta = HttpResponse(html_informe(analisis), content_type="text/html; charset=utf-8")
@@ -967,8 +1070,9 @@ class ResultadosExportarPdfView(StandardAPIView):
                 return self.error("No se pudo generar el PDF.", status=status.HTTP_503_SERVICE_UNAVAILABLE)
             respuesta = HttpResponse(pdf, content_type="application/pdf")
             codigo = slugify(analisis[0].fk_muestra.codigo)[:65] or "muestra"
+            sufijo = f"-dataset-{id_lote}" if id_lote is not None else ""
             respuesta["Content-Disposition"] = (
-                f'attachment; filename="microplastscan-reporte-{codigo}.pdf"'
+                f'attachment; filename="microplastscan-reporte-{codigo}{sufijo}.pdf"'
             )
 
         respuesta["Cache-Control"] = "private, no-store"
@@ -977,11 +1081,7 @@ class ResultadosExportarPdfView(StandardAPIView):
 
 
 class DatasetReportePdfView(ResultadosExportarPdfView):
-    """Exportación canónica por dataset de análisis (Muestra), no por IDs hijos.
-
-    El modelo Dataset sirve a archivos ZIP de entrenamiento y no es el padre
-    de los análisis. El agrupador correcto del reporte es Muestra.
-    """
+    """Exportación canónica por lote DATASETM (no por muestra ni IDs hijos)."""
 
     @extend_schema(
         tags=["Datasets de análisis"],
@@ -991,13 +1091,15 @@ class DatasetReportePdfView(ResultadosExportarPdfView):
         responses={(200, "application/pdf"): OpenApiTypes.BINARY, 404: None, 409: None, 503: None},
     )
     def get(self, request, pk):
-        muestras = Muestra.objects.all()
+        lotes = Dataset.objects.filter(fk_muestra__isnull=False)
         if not puede_consultar_analisis_ajeno(request.user):
-            muestras = muestras.filter(fk_usuario=request.user)
-        muestra = get_object_or_404(muestras, pk=pk)
-        analisis = Analisis.objects.filter(fk_muestra=muestra).prefetch_related("particulas")
-        if not puede_consultar_analisis_ajeno(request.user):
-            analisis = analisis.filter(fk_usuario=request.user)
+            lotes = lotes.filter(fk_usuario=request.user)
+        lote = get_object_or_404(lotes, pk=pk)
+        analisis = Analisis.objects.filter(
+            fk_dataset=lote,
+            fk_muestra=lote.fk_muestra,
+            fk_usuario=lote.fk_usuario,
+        ).select_related("fk_muestra").prefetch_related("particulas")
         # Orden estable para generar el mismo informe al repetir la descarga.
         analisis = list(analisis.order_by("id_analisis"))
         if not analisis:
@@ -1005,7 +1107,7 @@ class DatasetReportePdfView(ResultadosExportarPdfView):
                 "Este dataset todavía no contiene análisis para exportar.",
                 status=status.HTTP_409_CONFLICT,
             )
-        return self._respuesta_informe(analisis)
+        return self._respuesta_informe(analisis, id_lote=lote.pk)
 
 
 class DatasetVistaPreviaView(DatasetReportePdfView):
@@ -1235,7 +1337,11 @@ class DatasetListCreateView(StandardAPIView):
 
     @extend_schema(tags=["Administración"], responses=DatasetSerializer(many=True))
     def get(self, request):
-        datasets = Dataset.objects.select_related("fk_usuario").order_by("-fecha_creacion")
+        # Endpoint histórico exclusivo del ZIP de entrenamiento. Los lotes
+        # DATASETM del monitoreo se consultan por /datasets-analisis/.
+        datasets = Dataset.objects.filter(fk_muestra__isnull=True).select_related(
+            "fk_usuario"
+        ).order_by("-fecha_creacion")
         serializer = DatasetSerializer(datasets, many=True, context={"request": request})
         return self.paginate(request, serializer.data)
 

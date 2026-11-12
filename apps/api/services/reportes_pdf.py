@@ -130,6 +130,11 @@ def contexto_informe(analisis):
         for forma, cantidad in sorted(formas.items(), key=lambda item: (-item[1], item[0]))
     ]
     return {
+        "dataset_id": analisis[0].fk_dataset_id,
+        "dataset_nombre": (
+            analisis[0].fk_dataset.nombre
+            if analisis[0].fk_dataset_id else None
+        ),
         "codigo": muestra.codigo,
         "punto": muestra.punto_monitoreo,
         "fecha_colecta": _fecha(muestra.fecha_colecta),
