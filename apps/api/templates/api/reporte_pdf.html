@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Informe microplastscan - {{ codigo }}</title>
+  <style type="text/css">
+    @page {
+      size: A4 portrait;
+      margin: 22mm 17mm 19mm;
+      @frame pie {
+        -pdf-frame-content: pie_documento;
+        left: 17mm;
+        width: 176mm;
+        top: 280mm;
+        height: 10mm;
+      }
+    }
+    body { font-family: Helvetica, sans-serif; font-size: 9pt; color: #19332f; line-height: 1.5; }
+    h1, h2, h3, p { margin: 0; padding: 0; }
+    h1 { font-size: 23pt; color: #163e36; line-height: 1.1; }
+    h2 { font-size: 13pt; color: #163e36; margin: 18pt 0 8pt; }
+    .masthead { border-bottom: 2pt solid #157866; padding-bottom: 13pt; margin-bottom: 16pt; }
+    .brand { font-size: 12pt; font-weight: bold; color: #157866; letter-spacing: 1px; }
+    .brand-right { text-align: right; font-size: 8pt; color: #57706a; }
+    .eyebrow { color: #157866; font-size: 8pt; letter-spacing: 0.9px; margin-bottom: 6pt; }
+    .subtitle { font-size: 9pt; color: #57706a; margin-top: 7pt; }
+    .meta { width: 100%; background-color: #f2f7f5; margin-top: 14pt; }
+    .meta td { padding: 8pt; vertical-align: top; border-bottom: 1px solid #d9e8e2; }
+    .meta .label { color: #60736f; font-size: 7pt; text-transform: uppercase; }
+    .meta .value { font-size: 10pt; font-weight: bold; }
+    .kpis { width: 100%; margin-top: 14pt; }
+    .kpis td { background-color: #eaf2ee; padding: 12pt 8pt; vertical-align: middle; }
+    .kpis .main { background-color: #163e36; color: white; }
+    .kpis .number { font-size: 19pt; font-weight: bold; }
+    .kpis .caption { font-size: 7pt; padding-top: 5pt; }
+    .section-title { border-bottom: 1pt solid #c6d6d0; padding-bottom: 5pt; }
+    .table { width: 100%; font-size: 8pt; }
+    .table th { color: white; background-color: #163e36; text-align: left; padding: 7pt 6pt; }
+    .table td { border-bottom: 1pt solid #e3ebe8; padding: 6pt; vertical-align: top; }
+    .table .muted { color: #60736f; }
+    .table .low { color: #a65b2d; }
+    .empty { padding: 14pt; background: #f2f7f5; color: #60736f; }
+    .image-card { border: 1pt solid #d9e8e2; padding: 10pt; margin-bottom: 14pt; page-break-inside: avoid; }
+    .image-label { color: #163e36; font-weight: bold; margin-bottom: 5pt; }
+    .image-note { font-size: 8pt; color: #60736f; margin-bottom: 6pt; }
+    .image { display: block; max-width: 100%; max-height: 160mm; margin: 5pt auto; }
+    .dist { width: 100%; margin-top: 8pt; }
+    .dist td { padding: 6pt; border-bottom: 1pt solid #e3ebe8; }
+    .bar-back { background: #eaf2ee; height: 7pt; }
+    .bar { height: 7pt; background: #157866; }
+    .footnote { color: #60736f; font-size: 8pt; margin-top: 14pt; }
+    #pie_documento { color: #60736f; font-size: 7pt; border-top: 1pt solid #c6d6d0; padding-top: 5pt; }
+  </style>
+</head>
+<body>
+  <div id="pie_documento">
+    microplastscan.online &nbsp;|&nbsp; Informe generado {{ fecha_emision }}
+    &nbsp;|&nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
+  </div>
+
+  <div class="masthead">
+    <table width="100%"><tr>
+      <td class="brand">microplastscan</td>
+      <td class="brand-right">MONITOREO DE MICROPLÁSTICOS / INFORME TÉCNICO</td>
+    </tr></table>
+  </div>
+
+  <p class="eyebrow">RESULTADO DE VISIÓN COMPUTACIONAL</p>
+  <h1>Reporte de detecciones</h1>
+  <p class="subtitle">Muestra {{ codigo }} · Imágenes: {{ total_imagenes }} · Emitido {{ fecha_emision }}</p>
+
+  <table class="meta">
+    <tr>
+      <td width="50%"><div class="label">Código de muestra</div><div class="value">{{ codigo }}</div></td>
+      <td width="50%"><div class="label">Punto de monitoreo</div><div class="value">{{ punto }}</div></td>
+    </tr>
+    <tr>
+      <td><div class="label">Fecha de colecta</div><div class="value">{{ fecha_colecta }}</div></td>
+      <td><div class="label">Análisis incluidos</div><div class="value">{{ total_imagenes }}</div></td>
+    </tr>
+  </table>
+
+  <table class="kpis"><tr>
+    <td class="main" width="25%"><div class="number">{{ total_particulas }}</div><div class="caption">DETECCIONES</div></td>
+    <td width="25%"><div class="number">{{ confianza_mediana }}</div><div class="caption">CONFIANZA MEDIANA</div></td>
+    <td width="25%"><div class="number">{{ area_mediana }}</div><div class="caption">ÁREA MEDIANA (µm²*)</div></td>
+    <td width="25%"><div class="number">{{ requieren_revision }}</div><div class="caption">CONFIANZA &lt; 0,40</div></td>
+  </tr></table>
+
+  <h2 class="section-title">01 &nbsp; Detalle de detecciones</h2>
+  {% if filas %}
+  <table class="table" repeat="1">
+    <thead><tr>
+      <th width="9%">ID</th>
+      <th width="12%">Imagen</th>
+      <th width="19%">Forma</th>
+      <th width="19%">Área (µm²*)</th>
+      <th width="22%">Long. caja (µm*)</th>
+      <th width="19%">Color RGB</th>
+    </tr></thead>
+    <tbody>
+    {% for fila in filas %}
+      <tr>
+        <td>#{{ fila.id }}</td>
+        <td>{{ fila.imagen }}</td>
+        <td>{{ fila.forma }}{% if fila.confianza_baja %}<br/><span class="low">Revisar</span>{% endif %}</td>
+        <td>{{ fila.area }}</td>
+        <td>{{ fila.longitud }}</td>
+        <td>{{ fila.rgb }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Los análisis seleccionados no registraron detecciones.</p>
+  {% endif %}
+
+  <h2 class="section-title">02 &nbsp; Imágenes analizadas</h2>
+  {% for imagen in imagenes %}
+  <div class="image-card">
+    <p class="image-label">Imagen {{ imagen.indice }} · Análisis #{{ imagen.id }} · {{ imagen.total }} detecciones</p>
+    <p class="image-note">Modelo {{ imagen.modelo }} · Canal {{ imagen.canal }} · {{ imagen.estado }} · {{ imagen.fecha }}</p>
+    {% if imagen.vista %}
+      <img class="image" src="{{ imagen.vista }}" alt="Vista previa del análisis {{ imagen.id }}" />
+    {% else %}
+      <p class="empty">La imagen no está disponible para la vista previa.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+
+  <h2 class="section-title">03 &nbsp; Distribución por forma</h2>
+  {% if distribucion %}
+  <table class="dist">
+    {% for item in distribucion %}
+    <tr>
+      <td width="28%">{{ item.forma }}</td>
+      <td width="10%">{{ item.total }}</td>
+      <td width="62%"><div class="bar-back"><div class="bar" style="width: {{ item.porcentaje }}%;"></div></div></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="empty">Sin formas para comparar.</p>
+  {% endif %}
+  {% if observaciones %}<p class="footnote"><strong>Observaciones de muestra:</strong> {{ observaciones }}</p>{% endif %}
+  <p class="footnote">* Valores de tamaño sujetos a la calibración registrada. Las clasificaciones automáticas requieren revisión científica.</p>
+</body>
+</html>

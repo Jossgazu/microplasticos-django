@@ -7,12 +7,14 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Max, Sum
 from django.db.models.deletion import ProtectedError
-from django.http import StreamingHttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
-from django.utils.decorators import method_decorator
 from django.utils.dateparse import parse_date
+from django.utils.decorators import method_decorator
+from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_protect
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed
@@ -50,8 +52,8 @@ from .serializers import (
 )
 from .services.analisis import ejecutar_analisis
 from .services.datasets_analisis import (
-    DatasetAnalisisEnProcesoError,
     ESTADOS_DATASET,
+    DatasetAnalisisEnProcesoError,
     datasets_analisis_en_cache,
     eliminar_dataset_analisis,
     imagenes_dataset,
@@ -71,6 +73,7 @@ from .services.modelos import (
     modelo_por_id,
     registrar_modelo_importado,
 )
+from .services.reportes_pdf import generar_pdf, html_informe
 from .tasks import procesar_imagen
 
 logger = logging.getLogger(__name__)
@@ -867,6 +870,101 @@ class AnalisisReporteView(StandardAPIView):
             },
         }
         return self.response(reporte)
+
+
+class ResultadosExportarPdfView(StandardAPIView):
+    """Descarga un PDF A4 desde una plantilla HTML de Django, sin Ctrl+P."""
+
+    permission_classes = [IsAuthenticated]
+    # La vista previa reutiliza exactamente el HTML del PDF y sus reglas de acceso.
+    formato = "pdf"
+    MAX_ANALISIS = 25
+
+    @extend_schema(
+        tags=["Resultados"],
+        summary="Exportar informe de detecciones en PDF estandarizado",
+        operation_id="resultados_exportar_pdf",
+        parameters=[OpenApiParameter(
+            "analisis_ids", str, required=True,
+            description="IDs de 1 a 25 análisis de la misma muestra, separados por comas.",
+        )],
+        responses={(200, "application/pdf"): OpenApiTypes.BINARY, 400: None, 404: None, 503: None},
+    )
+    def get(self, request):
+        raw = request.query_params.get("analisis_ids", "")
+        partes = [parte.strip() for parte in raw.split(",")]
+        if not raw or not partes or any(
+            not parte.isascii()
+            or not parte.isdecimal()
+            or len(parte) > 10
+            or int(parte) <= 0
+            for parte in partes
+        ):
+            return self.error(
+                "analisis_ids debe contener IDs positivos separados por coma.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        ids = list(dict.fromkeys(int(parte) for parte in partes))
+        if len(ids) > self.MAX_ANALISIS:
+            return self.error(
+                f"Se pueden exportar como máximo {self.MAX_ANALISIS} análisis por documento.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related("particulas")
+        if not puede_consultar_analisis_ajeno(request.user):
+            visibles = visibles.filter(fk_usuario=request.user)
+        encontrados = {item.pk: item for item in visibles.filter(pk__in=ids)}
+        # No revelar por cuál de los IDs falló la autorización o la búsqueda.
+        if len(encontrados) != len(ids):
+            return self.error("Análisis no encontrado.", status=status.HTTP_404_NOT_FOUND)
+        analisis = [encontrados[id_analisis] for id_analisis in ids]
+        if len({item.fk_muestra_id for item in analisis}) > 1:
+            return self.error(
+                "Seleccione análisis de una misma muestra para el informe PDF.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if self.formato == "html":
+            try:
+                respuesta = HttpResponse(html_informe(analisis), content_type="text/html; charset=utf-8")
+            except Exception:
+                logger.exception("Error al preparar vista previa de informe")
+                return self.error("No se pudo preparar el informe.", status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            respuesta["Content-Security-Policy"] = (
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+            )
+        else:
+            try:
+                pdf = generar_pdf(analisis)
+            except Exception:
+                logger.exception("Error al generar informe PDF")
+                return self.error("No se pudo generar el PDF.", status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            respuesta = HttpResponse(pdf, content_type="application/pdf")
+            codigo = slugify(analisis[0].fk_muestra.codigo)[:65] or "muestra"
+            respuesta["Content-Disposition"] = (
+                f'attachment; filename="microplastscan-reporte-{codigo}.pdf"'
+            )
+
+        respuesta["Cache-Control"] = "private, no-store"
+        respuesta["X-Content-Type-Options"] = "nosniff"
+        return respuesta
+
+
+class ResultadosVistaPreviaView(ResultadosExportarPdfView):
+    """Vista HTML autenticada para revisar el diseño único antes de imprimir."""
+
+    formato = "html"
+
+    @extend_schema(
+        tags=["Resultados"],
+        summary="Previsualizar el informe estandarizado en HTML",
+        operation_id="resultados_vista_previa_html",
+        parameters=[OpenApiParameter("analisis_ids", str, required=True)],
+        responses={(200, "text/html"): str, 400: None, 404: None},
+    )
+    def get(self, request):
+        return super().get(request)
 
 
 class Echo:

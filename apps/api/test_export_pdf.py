@@ -1,0 +1,160 @@
+"""Contrato y aislamiento de la exportación PDF/HTML estandarizada."""
+
+import io
+import tempfile
+from datetime import date
+from unittest.mock import patch
+
+from django.core.files.base import ContentFile
+from django.test import TestCase, override_settings
+from PIL import Image
+from pypdf import PdfReader
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .models import Analisis, Muestra, Particula, Rol, Usuario
+
+PDF = "/api/v1/resultados/exportar/pdf/"
+HTML = "/api/v1/resultados/exportar/vista-previa/"
+
+
+class ExportacionPdfTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        rol_inv = Rol.objects.create(nombre="INVESTIGADOR")
+        rol_admin = Rol.objects.create(nombre="ADMINISTRADOR")
+        cls.owner = Usuario.objects.create_user(
+            "pdf-owner", "pdf-owner@example.invalid", "TestPassword123!",
+            nombres="Ana", apellidos="Prueba", fk_rol=rol_inv,
+        )
+        cls.other = Usuario.objects.create_user(
+            "pdf-other", "pdf-other@example.invalid", "TestPassword123!",
+            nombres="Otro", apellidos="Usuario", fk_rol=rol_inv,
+        )
+        cls.admin = Usuario.objects.create_user(
+            "pdf-admin", "pdf-admin@example.invalid", "TestPassword123!",
+            nombres="Admin", apellidos="Reporte", fk_rol=rol_admin,
+        )
+        cls.muestra = Muestra.objects.create(
+            fk_usuario=cls.owner, codigo="PDF-01", punto_monitoreo="Moquegua <script>alert(1)</script>",
+            fecha_colecta=date(2026, 11, 10),
+        )
+        cls.a1 = Analisis.objects.create(
+            fk_usuario=cls.owner, fk_muestra=cls.muestra,
+            modelo_version="YOLO11-seg", canal_led="AZUL", estado="COMPLETADO",
+        )
+        cls.a2 = Analisis.objects.create(
+            fk_usuario=cls.owner, fk_muestra=cls.muestra,
+            modelo_version="v2", canal_led="BLANCO", estado="COMPLETADO",
+        )
+        cls.particula = Particula.objects.create(
+            fk_analisis=cls.a1, area_um2="120.50", perimetro_um="35.10",
+            circularidad="0.8500", convexidad="0.9000",
+            clase_n1="NO_DETERMINADO", clase_n3="AZUL", clase_n4="FIBRA",
+            confianza_n4="0.3400", bbox_xyxy=[10, 20, 40, 80],
+            escala_um_por_pixel="0.500000", color_rgb=[11, 77, 190],
+        )
+
+    def auth(self, user):
+        token = RefreshToken.for_user(user).access_token
+        self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+
+    def test_pdf_real_es_descargable_paginas_y_contenido(self):
+        self.auth(self.owner)
+        respuesta = self.client.get(PDF, {"analisis_ids": f"{self.a1.pk},{self.a2.pk}"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta["Content-Type"], "application/pdf")
+        self.assertIn("attachment", respuesta["Content-Disposition"])
+        self.assertIn("microplastscan-reporte-pdf-01.pdf", respuesta["Content-Disposition"])
+        self.assertEqual(respuesta["Cache-Control"], "private, no-store")
+        self.assertTrue(respuesta.content.startswith(b"%PDF-"))
+        lector = PdfReader(io.BytesIO(respuesta.content))
+        self.assertGreaterEqual(len(lector.pages), 1)
+        contenido = " ".join(pagina.extract_text() for pagina in lector.pages)
+        self.assertIn("microplastscan", contenido)
+        self.assertIn("Reporte de detecciones", contenido)
+        self.assertIn("PDF-01", contenido)
+        self.assertIn("FIBRA".capitalize(), contenido)
+        self.assertIn("YOLO11-seg", contenido)
+        # El campo no debe inyectar código HTML ejecutable en la plantilla.
+        self.assertNotIn("<script>", respuesta.content.decode("latin-1"))
+
+    def test_html_es_una_vista_django_con_estilo_y_escape(self):
+        self.auth(self.owner)
+        respuesta = self.client.get(HTML, {"analisis_ids": str(self.a1.pk)})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta["Content-Type"].startswith("text/html"))
+        self.assertContains(respuesta, "<style", html=False)
+        self.assertContains(respuesta, "Reporte de detecciones")
+        self.assertContains(respuesta, "Moquegua &lt;script&gt;alert(1)&lt;/script&gt;", html=False)
+        self.assertNotIn("<script>alert(1)</script>", respuesta.content.decode("utf-8"))
+        self.assertIn("default-src 'none'", respuesta["Content-Security-Policy"])
+
+    def test_404_para_id_ajeno_incluido_en_seleccion(self):
+        self.auth(self.other)
+        for params in (str(self.a1.pk), f"{self.a1.pk},{self.a2.pk}"):
+            self.assertEqual(self.client.get(PDF, {"analisis_ids": params}).status_code, 404)
+            self.assertEqual(self.client.get(HTML, {"analisis_ids": params}).status_code, 404)
+
+    def test_admin_puede_descargar_analisis_de_otro_usuario(self):
+        self.auth(self.admin)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
+            respuesta = self.client.get(PDF, {"analisis_ids": str(self.a1.pk)})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual([a.pk for a in render.call_args.args[0]], [self.a1.pk])
+
+    def test_sin_autenticacion_devuelve_401(self):
+        for ruta in (PDF, HTML):
+            self.assertEqual(self.client.get(ruta, {"analisis_ids": self.a1.pk}).status_code, 401)
+
+    def test_ids_invalidos_y_limite(self):
+        self.auth(self.owner)
+        for valor in ("", "1,", ",1", "abc", "0", "-1", "2.5", "1;2", "9" * 1000):
+            with self.subTest(valor=valor[:20]):
+                self.assertEqual(self.client.get(PDF, {"analisis_ids": valor}).status_code, 400)
+        self.assertEqual(
+            self.client.get(PDF, {"analisis_ids": ",".join(map(str, range(1, 27)))}).status_code,
+            400,
+        )
+
+    def test_ids_duplicados_se_renderizan_una_vez_y_con_orden_solicitado(self):
+        self.auth(self.owner)
+        with patch("apps.api.views.generar_pdf", return_value=b"%PDF-mock") as render:
+            response = self.client.get(PDF, {"analisis_ids": f"{self.a2.pk},{self.a1.pk},{self.a1.pk}"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([a.pk for a in render.call_args.args[0]], [self.a2.pk, self.a1.pk])
+
+    def test_no_muestra_datos_de_otra_muestra_en_un_mismo_pdf(self):
+        otra = Muestra.objects.create(
+            fk_usuario=self.owner, codigo="PDF-OTRA", punto_monitoreo="Arequipa",
+            fecha_colecta=date(2026, 11, 10),
+        )
+        distinto = Analisis.objects.create(
+            fk_usuario=self.owner, fk_muestra=otra,
+            modelo_version="v3", canal_led="BLANCO", estado="COMPLETADO",
+        )
+        self.auth(self.owner)
+        respuesta = self.client.get(PDF, {"analisis_ids": f"{self.a1.pk},{distinto.pk}"})
+        self.assertEqual(respuesta.status_code, 400)
+
+    def test_imagen_privada_se_incrusta_como_miniatura_sin_url_publica(self):
+        self.auth(self.owner)
+        imagen = Image.new("RGB", (50, 30), color=(15, 100, 70))
+        archivo = io.BytesIO()
+        imagen.save(archivo, format="PNG")
+        with tempfile.TemporaryDirectory() as carpeta, override_settings(MEDIA_ROOT=carpeta):
+            self.a1.ruta_imagen_segmentada.save("muestra.png", ContentFile(archivo.getvalue()))
+            vista = self.client.get(HTML, {"analisis_ids": str(self.a1.pk)})
+            self.assertEqual(vista.status_code, 200)
+            html = vista.content.decode("utf-8")
+            self.assertIn("data:image/jpeg;base64,", html)
+            self.assertNotIn("/private-media/", html)
+            respuesta = self.client.get(PDF, {"analisis_ids": str(self.a1.pk)})
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertGreater(len(respuesta.content), 2000)
+
+    def test_error_del_motor_no_expone_detalles_internos(self):
+        self.auth(self.owner)
+        with patch("apps.api.views.generar_pdf", side_effect=RuntimeError("ruta privada /secret")):
+            respuesta = self.client.get(PDF, {"analisis_ids": str(self.a1.pk)})
+        self.assertEqual(respuesta.status_code, 503)
+        self.assertNotIn(b"/secret", respuesta.content)

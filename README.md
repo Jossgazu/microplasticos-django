@@ -279,6 +279,32 @@ npm run dev -- --host 127.0.0.1 --port 7100
 
 El frontend usa `VITE_API_URL` si se define; en desarrollo, las rutas `/api` y `/media` se proxyfican a Django. Incluye registro/login, muestras, lotes de imágenes, reintentos, reportes, historial, CSV y administración.
 
+## Informes PDF estandarizados
+
+La exportación PDF **se genera en Django**, no mediante `window.print()` ni `Ctrl+P`.
+La plantilla de diseño está en `apps/api/templates/api/reporte_pdf.html` y se
+convierte a un PDF paginado tamaño A4 mediante `xhtml2pdf` (incluido en `uv.lock`).
+Incluye datos de la muestra, KPIs, detecciones, imágenes anotadas cuando estén
+disponibles, distribución de formas, cabecera y número de página. El CSV se
+mantiene como exportación de datos independiente.
+
+Ambas rutas requieren `Authorization: Bearer <access_token>`:
+
+- `GET /api/v1/resultados/exportar/pdf/?analisis_ids=12,13` descarga el archivo.
+- `GET /api/v1/resultados/exportar/vista-previa/?analisis_ids=12,13` entrega
+  la misma plantilla en HTML para revisar el formato de salida.
+
+El usuario investigador solo puede incluir sus propios análisis; el administrador
+puede incluir los de otros usuarios. La selección admite hasta 25 análisis de
+una sola muestra. Las miniaturas se leen del storage privado del servidor; no
+se comparten enlaces de imágenes protegidas ni credenciales en el PDF.
+
+Para validar sin PostgreSQL de producción:
+
+```bash
+uv run python manage.py test apps.api.test_export_pdf --settings=core.test_settings
+```
+
 ## Pruebas
 
 Suite aislada en SQLite:
