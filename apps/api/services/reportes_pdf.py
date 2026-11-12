@@ -83,7 +83,7 @@ def _color(particula):
 
 
 def contexto_informe(analisis):
-    """Crea un contexto inmutable para renderizar el HTML y el PDF."""
+    """Prepara un documento técnico reproducible sin inferir resultados no medidos."""
     analisis = list(analisis)
     muestra = analisis[0].fk_muestra
     imagenes = []
@@ -91,9 +91,16 @@ def contexto_informe(analisis):
     formas = Counter()
     confianzas = []
     areas = []
+    modelos = set()
+    canales = set()
+    sin_calibracion = 0
+    colores = Counter()
+    total_mascaras = 0
 
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
+        modelos.add(item.modelo_version)
+        canales.add(item.canal_led)
         imagenes.append({
             "indice": indice,
             "id": item.pk,
@@ -112,6 +119,12 @@ def contexto_informe(analisis):
                 confianzas.append(confianza)
             if particula.area_um2 is not None:
                 areas.append(float(particula.area_um2))
+            if particula.escala_um_por_pixel is None:
+                sin_calibracion += 1
+            if particula.fuente_color == "MASCARA":
+                total_mascaras += 1
+            if particula.clase_n3:
+                colores[particula.clase_n3.replace("_", " ").capitalize()] += 1
             rgb, swatch = _color(particula)
             filas.append({
                 "id": particula.pk,
@@ -122,6 +135,7 @@ def contexto_informe(analisis):
                 "rgb": rgb,
                 "swatch": swatch,
                 "confianza_baja": confianza is not None and confianza < 0.4,
+                "origen_area": "Máscara" if particula.segmentacion_xy else "Caja",
             })
 
     total = len(filas)
@@ -129,6 +143,18 @@ def contexto_informe(analisis):
         {"forma": forma, "total": cantidad, "porcentaje": round(cantidad * 100 / total, 1)}
         for forma, cantidad in sorted(formas.items(), key=lambda item: (-item[1], item[0]))
     ]
+    colores_resumen = [
+        {"color": color, "total": cantidad}
+        for color, cantidad in sorted(colores.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    total_revision = sum(fila["confianza_baja"] for fila in filas)
+    total_completadas = sum(item.estado == "COMPLETADO" for item in analisis)
+    total_fallidas = sum(item.estado == "ERROR" for item in analisis)
+    sin_finalizar = len(analisis) - total_completadas - total_fallidas
+    coordenadas = (
+        f"{_numero(muestra.latitud, 6)} / {_numero(muestra.longitud, 6)}"
+        if muestra.latitud is not None and muestra.longitud is not None else None
+    )
     return {
         "dataset_id": analisis[0].fk_dataset_id,
         "dataset_nombre": (
@@ -136,7 +162,9 @@ def contexto_informe(analisis):
             if analisis[0].fk_dataset_id else None
         ),
         "codigo": muestra.codigo,
+        "id_muestra": muestra.pk,
         "punto": muestra.punto_monitoreo,
+        "coordenadas": coordenadas,
         "fecha_colecta": _fecha(muestra.fecha_colecta),
         "observaciones": muestra.observaciones,
         "fecha_emision": _fecha(timezone.now(), hora=True),
@@ -144,10 +172,18 @@ def contexto_informe(analisis):
         "filas": filas,
         "distribucion": distribucion,
         "total_imagenes": len(imagenes),
+        "imagenes_completadas": total_completadas,
+        "imagenes_fallidas": total_fallidas,
+        "imagenes_pendientes": sin_finalizar,
         "total_particulas": total,
         "confianza_mediana": _numero(median(confianzas), 2) if confianzas else "—",
         "area_mediana": _numero(median(areas)) if areas else "—",
-        "requieren_revision": sum(fila["confianza_baja"] for fila in filas),
+        "requieren_revision": total_revision,
+        "modelos": ", ".join(sorted(modelos)),
+        "canales": ", ".join(sorted(canales)),
+        "sin_calibracion": sin_calibracion,
+        "total_mascaras": total_mascaras,
+        "colores_resumen": colores_resumen,
     }
 
 

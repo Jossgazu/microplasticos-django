@@ -12,6 +12,7 @@ from pypdf import PdfReader
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Analisis, Dataset, Muestra, Particula, Rol, Usuario
+from .services.reportes_pdf import contexto_informe, html_informe
 
 PDF = "/api/v1/resultados/exportar/pdf/"
 HTML = "/api/v1/resultados/exportar/vista-previa/"
@@ -191,6 +192,63 @@ class ExportacionPdfTests(TestCase):
         self.assertIn("Imágenes: 2", texto)
         self.assertIn("YOLO11-seg", texto)
         self.assertIn("v2", texto)
+
+    def test_informe_tecnico_trazabilidad_cifras_y_limites_de_medicion(self):
+        self.a2.estado = "ERROR"
+        self.a2.save(update_fields=["estado"])
+        Particula.objects.create(
+            fk_analisis=self.a1,
+            area_um2="42.20", perimetro_um="20.10",
+            circularidad="0.7500", convexidad="0.9000",
+            clase_n1="NO_DETERMINADO", clase_n3="GRIS", clase_n4="FRAGMENTO",
+            confianza_n4="0.7200", bbox_xyxy=[1, 2, 10, 15],
+            escala_um_por_pixel=None, color_rgb=None,
+        )
+        contexto = contexto_informe([self.a1, self.a2])
+        self.assertEqual(contexto["dataset_id"], self.dataset.pk)
+        self.assertEqual(contexto["id_muestra"], self.muestra.pk)
+        self.assertEqual(contexto["total_imagenes"], 2)
+        self.assertEqual(contexto["imagenes_completadas"], 1)
+        self.assertEqual(contexto["imagenes_fallidas"], 1)
+        self.assertEqual(contexto["total_particulas"], 2)
+        self.assertEqual(contexto["requieren_revision"], 1)
+        self.assertEqual(contexto["sin_calibracion"], 1)
+        self.assertEqual(contexto["total_mascaras"], 0)
+        self.assertIn("YOLO11-seg", contexto["modelos"])
+        self.assertIn("AZUL", contexto["canales"])
+        self.assertEqual(
+            {item["forma"]: item["total"] for item in contexto["distribucion"]},
+            {"Fibra": 1, "Fragmento": 1},
+        )
+        html = html_informe([self.a1, self.a2])
+        for texto in (
+            "Detalle de detecciones", "Resumen cuantitativo", "Registro visual",
+            "Método y alcance", "Longitud caja", "no constituye identificación química",
+            "1 detección(es) no registraron escala individual",
+        ):
+            with self.subTest(texto=texto):
+                self.assertIn(texto, html)
+        self.assertNotIn("<script>alert(1)</script>", html)
+
+    def test_pdf_tabla_larga_conserva_ultima_deteccion_y_repite_cabecera(self):
+        for i in range(32):
+            Particula.objects.create(
+                fk_analisis=self.a1,
+                area_um2=str(50 + i), perimetro_um="31.10",
+                circularidad="0.8000", convexidad="0.9200",
+                clase_n1="NO_DETERMINADO", clase_n3="GRIS", clase_n4="FIBRA",
+                confianza_n4="0.8200", bbox_xyxy=[1, 2, 10, 15],
+                escala_um_por_pixel="0.500000", color_rgb=[25, 70, 115],
+            )
+        self.auth(self.owner)
+        response = self.client.get(dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf")
+        self.assertEqual(response.status_code, 200)
+        lector = PdfReader(io.BytesIO(response.content))
+        self.assertGreaterEqual(len(lector.pages), 2)
+        texto = " ".join(p.extract_text() for p in lector.pages)
+        ultimo = Particula.objects.filter(fk_analisis=self.a1).order_by("-pk").first()
+        self.assertIn(f"#{ultimo.pk}", texto)
+        self.assertGreaterEqual(texto.count("Longitud caja"), 2)
 
     def test_dataset_pdf_incluye_todas_las_imagenes_sin_listar_ids(self):
         self.auth(self.owner)
