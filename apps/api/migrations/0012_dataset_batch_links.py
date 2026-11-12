@@ -1,8 +1,12 @@
-"""Vincular DATASETM a lotes por muestra sin perder registros legacy.
+"""Crear las relaciones DATASETM -> MUESTRA y ANALISIS -> DATASETM.
 
 Se conserva DATASETM.nombre/version, IMAGEN y ENTRENAMIENTO, incluso si un
 dataset de entrenamiento anterior no tiene MUESTRA.  Los FK nuevos son
 opcionales para soportar despliegues con escritores todavía no actualizados.
+
+IMPORTANTE (PostgreSQL): esta migración SOLO cambia el esquema. El backfill
+de datos se ejecuta después, en 0013, para evitar CREATE INDEX con eventos
+pendientes de triggers FK dentro de la misma transacción.
 """
 
 import django.db.models.deletion
@@ -98,10 +102,5 @@ class Migration(migrations.Migration):
                 on_delete=django.db.models.deletion.PROTECT,
                 related_name="analisis", to="api.dataset",
             ),
-        ),
-        migrations.RunPython(
-            crear_lotes_historicos,
-            reverse_code=migrations.RunPython.noop,
-            hints={"model_name": "dataset"},
         ),
     ]

@@ -159,11 +159,12 @@ class DatasetBatchMigrationTests(TestCase):
 
 
 class DatasetBatchSchemaMigrationTests(TransactionTestCase):
-    """Ejecuta realmente 0011 -> 0012 con datos que existían antes del cambio."""
+    """Ejecuta 0011 -> 0012 (DDL) -> 0013 (datos) con filas legacy."""
 
-    def test_aplicar_0012_sobre_tablas_legacy_preserva_filas(self):
+    def test_aplicar_migraciones_separadas_sobre_tablas_legacy_preserva_filas(self):
         anterior = ("api", "0011_particula_segmentacion_color")
-        posterior = ("api", "0012_dataset_batch_links")
+        intermedia = ("api", "0012_dataset_batch_links")
+        posterior = ("api", "0013_backfill_dataset_batches")
         executor = MigrationExecutor(connection)
         try:
             executor.migrate([anterior])
@@ -201,6 +202,19 @@ class DatasetBatchSchemaMigrationTests(TransactionTestCase):
                 ).pk
                 for indice in range(2)
             ]
+
+            # Las FKs e índices deben crearse y confirmar su transacción en
+            # 0012 ANTES del INSERT/UPDATE del backfill de 0013 (PostgreSQL).
+            executor = MigrationExecutor(connection)
+            executor.migrate([intermedia])
+            modelos_intermedios = executor.loader.project_state([intermedia]).apps
+            DatasetIntermedio = modelos_intermedios.get_model("api", "Dataset")
+            AnalisisIntermedio = modelos_intermedios.get_model("api", "Analisis")
+            self.assertFalse(DatasetIntermedio.objects.filter(fk_muestra_id=muestra.pk).exists())
+            self.assertEqual(
+                AnalisisIntermedio.objects.filter(pk__in=ids_analisis, fk_dataset_id__isnull=True).count(),
+                len(ids_analisis),
+            )
 
             executor = MigrationExecutor(connection)
             executor.migrate([posterior])
