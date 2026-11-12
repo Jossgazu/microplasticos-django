@@ -1042,6 +1042,13 @@ class ResultadosExportarPdfView(StandardAPIView):
                 "Seleccione análisis de una misma muestra para el informe PDF.",
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # El enlace legacy no debe volver a mezclar lotes diferentes aunque
+        # ambos procedan de la misma Muestra. Exportar siempre por DATASETM.
+        if len({item.fk_dataset_id for item in analisis}) > 1:
+            return self.error(
+                "No se pueden combinar análisis de datasets diferentes en un PDF.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return self._respuesta_informe(analisis)
 

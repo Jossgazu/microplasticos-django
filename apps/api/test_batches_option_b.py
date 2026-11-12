@@ -69,6 +69,14 @@ class LotesSeparadosTests(APIBaseTestCase):
         self.assertEqual([a.pk for a in generar.call_args.args[0]], [a1.pk])
         self.assertIn(f"-dataset-{id1}.pdf", pdf["Content-Disposition"])
 
+        # Una URL antigua por `analisis_ids` no puede mezclar ambos lotes.
+        legado = self.client.get(
+            "/api/v1/resultados/exportar/pdf/",
+            {"analisis_ids": f"{a1.pk},{a2.pk}"},
+            HTTP_ACCEPT="application/pdf",
+        )
+        self.assertEqual(legado.status_code, 400)
+
     def test_lote_idempotente_para_mismo_uuid_y_diferente_para_otro_uuid(self):
         clave = uuid4()
         primera = self.crear_lote(clave=clave)
