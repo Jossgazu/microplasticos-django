@@ -231,5 +231,14 @@ done
 STEP=validacion
 log "Probando API, PDF, JWT temporal y multimedia privada en la réplica."
 docker exec -i "$DJ" /app/.venv/bin/python - < "$CHECKER" | tee "$EVID/respuestas_sanitizadas.jsonl"
+log "APROBADO: recuperación funcional aislada en $(( $(date +%s) - START )) s (NO es RTO de failover)."
+
+# CP-19: stress escalonado y peak/spike sobre la MISMA replica temporal.
+# Capacidad maxima 12 VU, perfiles 8s, parada al primer 5xx/timeout.
+# No se accede a produccion ni se generan inferencias YOLO.
+STEP=rendimiento_aislado
+log "CP-19: iniciando stress y peak HTTP controlados contra Nginx aislado."
+docker exec -i -e CP25_TEST_RENDIMIENTO=1 "$DJ" /app/.venv/bin/python - < "$CHECKER" |
+  tee -a "$EVID/respuestas_sanitizadas.jsonl"
 STEP=terminado
-log "APROBADO: recuperación funcional aislada en $(( $(date +%s) - START )) s (NO es RTO de failover).";
+log "CP-19: perfiles de stress y peak terminados; no equivale a p95 30VU/10min ni a YOLO concurrente."
