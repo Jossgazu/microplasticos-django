@@ -25,7 +25,8 @@ activa no coincide con el archivo versionado. Antes de modificar nada:
   Traefik o Nginx duplicado.
 
 Tras la operación realiza HEAD (sin descargar archivos) de la URL histórica,
-del directorio, del perfil anónimo y de `/healthz/`. **Solo un código
+del directorio y del perfil anónimo. Para `/healthz/` utiliza **GET**,
+porque su vista rechaza HEAD con 405 aunque el servicio esté saludable. **Solo un código
 403/404/410 en la URL concreta y una API saludable** permite considerar la
 corrección técnica preliminar; el cierre formal exige además acceso de
 propietario y denegación a usuario ajeno. El script no toca datos ni
@@ -51,3 +52,28 @@ configuración anterior queda respaldada para diagnóstico y posible reversión
 - `evidencias_practica9_2026-11-13/CP-26`: registros de estado y re-test.
 - CP-19 (30 VU / 600 s) y CP-25 (AOF/Celery/YOLO en réplica) requieren la
   actualización separada del pin SHA-256 del ejecutor restringido.
+
+## Evento real del 14/11/2026 y corrección del validador
+
+La persona administradora ejecutó el script original del commit `53003f7`.
+Su salida acredita copia de seguridad en
+`/root/pfc_p9_media_fix/20261114T232609Z/`, diferencia entre los SHA de
+Nginx antes de la operación y recreación **exclusivamente** del contenedor
+Nginx. La URL histórica pasó de **HEAD 200 a HEAD 404**, la raíz multimedia
+devolvió **404** y el perfil anónimo **401**. El script terminó con error
+porque pidió `HEAD /healthz/` y obtuvo **405**.
+
+En el retest independiente mediante HTTP público se observó
+`GET /healthz/` **200**, `HEAD /healthz/` **405**,
+`GET` y `HEAD` de la imagen histórica **404**, `GET` de perfil
+anónimo **401** y `HEAD` de ruta privada anónima **401**.
+La corrección presente cambia el control de salud del script a GET; ello
+elimina un **falso negativo del validador** y no representa una nueva
+remediación ni significa que se haya vuelto a ejecutar el script en VPS.
+
+**Riesgo pendiente:** las cabeceras observadas en el retest identificaron
+al servidor como `gunicorn` y no como `nginx`. Antes del cierre
+definitivo debe verificarse la ruta real en Traefik, la aplicación de
+`X-Accel-Redirect` y el acceso legítimo a un archivo de un propietario
+sin permitir acceso a una cuenta ajena. No usar ID de terceros para ese
+ensayo.

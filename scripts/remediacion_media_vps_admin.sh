@@ -39,6 +39,12 @@ http_head() {
     curl --head --silent --show-error --output /dev/null \
         --write-out '%{http_code}' --max-time 15 "$1"
 }
+http_get_status() {
+    # /healthz/ permite GET; HEAD devuelve 405 por contrato de la vista.
+    # El cuerpo JSON es pequeño y se descarta: no se descargan archivos.
+    curl --request GET --silent --show-error --output /dev/null \
+        --write-out '%{http_code}' --max-time 15 "$1"
+}
 
 BEFORE="$(http_head "$URL")"
 printf 'LEGACY_BEFORE_HTTP=%s\n' "$BEFORE"
@@ -65,8 +71,8 @@ grep -Fq 'location ~* ^/media(?:/|$)' <<< "$ACTIVE_CONFIG" \
 AFTER="$(http_head "$URL")"
 ROOT_MEDIA="$(http_head "$BASE/media/")"
 PRIVATE_PROFILE="$(http_head "$BASE/api/v1/auth/perfil/")"
-HEALTH="$(http_head "$BASE/healthz/")"
-printf 'LEGACY_AFTER_HTTP=%s MEDIA_ROOT_HTTP=%s PROFILE_ANON_HTTP=%s HEALTH_HTTP=%s\n' \
+HEALTH="$(http_get_status "$BASE/healthz/")"
+printf 'LEGACY_AFTER_HTTP=%s MEDIA_ROOT_HTTP=%s PROFILE_ANON_HTTP=%s HEALTH_GET_HTTP=%s\n' \
     "$AFTER" "$ROOT_MEDIA" "$PRIVATE_PROFILE" "$HEALTH"
 printf 'before=%s\nafter=%s\nmedia_root=%s\nprofile_anonymous=%s\nhealth=%s\n' \
     "$BEFORE" "$AFTER" "$ROOT_MEDIA" "$PRIVATE_PROFILE" "$HEALTH" > "$BACKUP/veredicto.txt"
