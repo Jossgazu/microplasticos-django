@@ -38,6 +38,7 @@ LOG="$EVID/log_sin_secretos.txt"
 START=$(date +%s)
 STEP="inicio"
 NET_CREATED=0
+BUILD_IMAGE=""
 
 log() { printf "[%s] CP-25: %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" | tee -a "$LOG"; }
 cleanup() {
@@ -47,6 +48,7 @@ cleanup() {
   if (( code )); then log "INCOMPLETO: etapa=$STEP, código=$code"; fi
   for name in "$NX" "$DJ" "$RD" "$PG"; do docker rm -f -v "$name" >/dev/null 2>&1 || true; done
   if (( NET_CREATED )); then docker network rm "$NET" >/dev/null 2>&1 || true; fi
+  if [[ -n "$BUILD_IMAGE" ]]; then docker image rm "$BUILD_IMAGE" >/dev/null 2>&1 || true; fi
   if [[ -d "$WORK" && "$WORK" == "$BASE/${RUN_ID}_temporal" ]]; then rm -rf -- "$WORK"; fi
   log "Duración hasta limpieza: $(( $(date +%s) - START )) segundos; exit=$code"
   log "Registros sin secretos: $EVID"
@@ -72,17 +74,78 @@ STEP=imagenes
 COMPOSE_DIR=$(dirname -- "$COMPOSE_FILE")
 COMPOSE_NAME=$(basename -- "$COMPOSE_FILE")
 service_id() { (cd "$COMPOSE_DIR" && docker compose -f "$COMPOSE_NAME" ps -q "$1"); }
+# Docker puede conservar un contenedor en ejecución después de eliminar la
+# referencia a su imagen mediante limpieza/prune. Ese SHA no es reutilizable.
+# Priorizar el ID real y, si no está, la referencia original de Config.Image.
+imagen_disponible() {
+  local contenedor="$1" formato referencia
+  for formato in '{{.Image}}' '{{.Config.Image}}'; do
+    referencia=$(docker inspect --type container -f "$formato" "$contenedor") || return 1
+    if [[ -n "$referencia" ]] && docker image inspect "$referencia" >/dev/null 2>&1; then
+      printf '%s\n' "$referencia"
+      return 0
+    fi
+  done
+  return 1
+}
 PID_BACKEND=$(service_id backend)
 PID_DB=$(service_id database)
 PID_NGINX=$(service_id nginx)
 PID_REDIS=$(service_id redis)
 [[ -n "$PID_BACKEND" && -n "$PID_DB" && -n "$PID_NGINX" && -n "$PID_REDIS" ]] || { log "ERROR: faltan servicios productivos activos"; exit 3; }
-IMAGE_WEB=$(docker inspect -f '{{.Image}}' "$PID_BACKEND")
-IMAGE_DB=$(docker inspect -f '{{.Image}}' "$PID_DB")
-IMAGE_NGINX=$(docker inspect -f '{{.Image}}' "$PID_NGINX")
-IMAGE_REDIS=$(docker inspect -f '{{.Image}}' "$PID_REDIS")
-for image in "$IMAGE_WEB" "$IMAGE_DB" "$IMAGE_NGINX" "$IMAGE_REDIS"; do docker image inspect "$image" >/dev/null; done
-log "Identificadas cuatro imágenes Docker locales; no se descargará nada."
+IMAGE_DB=$(imagen_disponible "$PID_DB") || { log "ERROR: imagen PostgreSQL ausente; no se inicia la réplica"; exit 9; }
+IMAGE_NGINX=$(imagen_disponible "$PID_NGINX") || { log "ERROR: imagen Nginx ausente; no se inicia la réplica"; exit 9; }
+IMAGE_REDIS=$(imagen_disponible "$PID_REDIS") || { log "ERROR: imagen Redis ausente; no se inicia la réplica"; exit 9; }
+IMAGE_WEB=""
+if IMAGE_WEB=$(imagen_disponible "$PID_BACKEND"); then
+  log "Imagen original del backend todavía reutilizable localmente."
+else
+  log "AVISO: Docker no conserva la imagen reutilizable del backend en ejecución."
+  # Celery se construye con el mismo Dockerfile. Es una alternativa válida
+  # SOLO si su imagen existe y los archivos fundamentales son idénticos.
+  PID_WORKER=$(service_id celery_worker)
+  if [[ -n "$PID_WORKER" ]] && IMAGE_WORKER=$(imagen_disponible "$PID_WORKER"); then
+    misma_version=1
+    for archivo in \
+      /app/core/settings.py \
+      /app/apps/api/views.py \
+      /app/apps/api/models.py \
+      /app/apps/api/services/reportes_pdf.py \
+      /app/modelos/best.pt; do
+      hash_backend=$(docker exec "$PID_BACKEND" sha256sum "$archivo" 2>/dev/null | awk '{print $1}') || misma_version=0
+      hash_worker=$(docker exec "$PID_WORKER" sha256sum "$archivo" 2>/dev/null | awk '{print $1}') || misma_version=0
+      if [[ "$misma_version" -ne 1 || -z "$hash_backend" || "$hash_backend" != "$hash_worker" ]]; then
+        misma_version=0
+        break
+      fi
+    done
+    if (( misma_version )); then
+      IMAGE_WEB="$IMAGE_WORKER"
+      log "Se usará la imagen disponible de Celery: coinciden los cinco archivos de control."
+    else
+      log "La imagen Celery disponible no supera la comparación de archivos; no se reutiliza."
+    fi
+  fi
+
+  if [[ -z "$IMAGE_WEB" ]]; then
+    if [[ "${CP25_PERMITIR_RECONSTRUCCION:-0}" != 1 ]]; then
+      log "ERROR: no hay imagen Django reutilizable. Para construir una SOLO de prueba use CP25_PERMITIR_RECONSTRUCCION=1."
+      exit 9
+    fi
+    [[ -f "$COMPOSE_DIR/Dockerfile" && -f "$COMPOSE_DIR/.dockerignore" ]] || {
+      log "ERROR: faltan Dockerfile o .dockerignore; se rechaza una reconstrucción no controlada"; exit 9;
+    }
+    grep -Eq '^\.env$' "$COMPOSE_DIR/.dockerignore" || {
+      log "ERROR: .dockerignore no excluye .env; reconstrucción rechazada"; exit 9;
+    }
+    BUILD_IMAGE="$RUN_ID-web:cp25"
+    log "Reconstruyendo imagen EXCLUSIVAMENTE para la réplica (no reinicia servicios productivos)."
+    log "LIMITACIÓN: imagen recompilada desde el checkout actual; no equivale al hash original del backend."
+    docker build --pull=false --tag "$BUILD_IMAGE" --file "$COMPOSE_DIR/Dockerfile" "$COMPOSE_DIR"
+    IMAGE_WEB="$BUILD_IMAGE"
+  fi
+fi
+log "PostgreSQL, Nginx, Redis y Django: imágenes de la réplica listas."
 
 STEP=archivos
 python3 - "$MEDIA_BACKUP" <<'PY'
