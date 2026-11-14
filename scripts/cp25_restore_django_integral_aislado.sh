@@ -196,7 +196,11 @@ docker run -d --rm --name "$RD" --network "$NET" --network-alias redis \
   --memory=128m --cpus=0.5 "$IMAGE_REDIS" redis-server --save "" --appendonly no --maxmemory 64mb >/dev/null
 
 STEP=django
-log "Iniciando Django desde imagen instalada; NO migrate, NO Celery, NO collectstatic."
+# El Dockerfile deja /app/staticfiles vacio. En produccion el CMD ejecuta
+# collectstatic antes de Gunicorn; saltarlo provoca HTTP 500 en /admin/login/
+# (CompressedManifestStaticFilesStorage no encuentra el manifiesto).
+# Ejecutarlo solo en este contenedor efimero no toca datos ni imagen productiva.
+log "Preparando staticfiles e iniciando Django en la replica; NO migrate, NO Celery."
 docker run -d --rm --name "$DJ" --network "$NET" --network-alias backend --memory=1g --cpus=1 \
   --mount "type=bind,src=$WORK/media,dst=/app/media,readonly" \
   -e DATABASE_NAME=qa_restore -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
@@ -205,7 +209,8 @@ docker run -d --rm --name "$DJ" --network "$NET" --network-alias backend --memor
   -e CELERY_BROKER_URL=redis://redis:6379/0 -e CELERY_RESULT_BACKEND=redis://redis:6379/1 \
   -e REDIS_CACHE_URL=redis://redis:6379/2 -e ANALISIS_ASINCRONO=True \
   -e CP25_QA_USER_ID="$QA_USER" -e CP25_QA_DATASET_ID="$QA_DATASET" -e CP25_QA_ANALISIS_ID="$QA_ANALISIS" \
-  "$IMAGE_WEB" /app/.venv/bin/gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 90 --access-logfile /dev/null >/dev/null
+  "$IMAGE_WEB" sh -ec \
+  '/app/.venv/bin/python manage.py collectstatic --noinput --verbosity 0 && exec /app/.venv/bin/gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 90 --access-logfile /dev/null' >/dev/null
 
 STEP=nginx
 docker run -d --rm --name "$NX" --network "$NET" --network-alias nginx --memory=128m --cpus=0.5 \
