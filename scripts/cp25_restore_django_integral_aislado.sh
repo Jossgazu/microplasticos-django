@@ -32,6 +32,7 @@ PG="$RUN_ID-db"
 RD="$RUN_ID-redis"
 DJ="$RUN_ID-web"
 NX="$RUN_ID-nginx"
+CW="$RUN_ID-celery-qa"
 mkdir -m 700 -- "$EVID" "$WORK"
 mkdir -m 700 -- "$WORK/media"
 LOG="$EVID/log_sin_secretos.txt"
@@ -46,7 +47,7 @@ cleanup() {
   trap - EXIT INT TERM HUP
   set +e
   if (( code )); then log "INCOMPLETO: etapa=$STEP, código=$code"; fi
-  for name in "$NX" "$DJ" "$RD" "$PG"; do docker rm -f -v "$name" >/dev/null 2>&1 || true; done
+  for name in "$CW" "$NX" "$DJ" "$RD" "$PG"; do docker rm -f -v "$name" >/dev/null 2>&1 || true; done
   if (( NET_CREATED )); then docker network rm "$NET" >/dev/null 2>&1 || true; fi
   if [[ -n "$BUILD_IMAGE" ]]; then docker image rm "$BUILD_IMAGE" >/dev/null 2>&1 || true; fi
   if [[ -d "$WORK" && "$WORK" == "$BASE/${RUN_ID}_temporal" ]]; then rm -rf -- "$WORK"; fi
@@ -192,8 +193,14 @@ docker exec -i "$PG" pg_restore -U qa_restore -d qa_restore --no-owner --no-acl 
 log "pg_restore terminado en $(( $(date +%s) - REST_START )) s."
 
 STEP=redis
+mkdir -m 700 "$WORK/redis_data"
+# El directorio es efimero, bajo WORK (700). Solo la imagen Redis aislada
+# necesita escritura, incluida AOF para probar persistencia tras reinicio.
+chmod 0777 "$WORK/redis_data"
 docker run -d --rm --name "$RD" --network "$NET" --network-alias redis \
-  --memory=128m --cpus=0.5 "$IMAGE_REDIS" redis-server --save "" --appendonly no --maxmemory 64mb >/dev/null
+  --memory=192m --cpus=0.5 \
+  --mount "type=bind,src=$WORK/redis_data,dst=/data" \
+  "$IMAGE_REDIS" redis-server --save "" --appendonly yes --appendfsync always --maxmemory 128mb >/dev/null
 
 STEP=django
 # El Dockerfile deja /app/staticfiles vacio. En produccion el CMD ejecuta
@@ -208,6 +215,7 @@ docker run -d --rm --name "$DJ" --network "$NET" --network-alias backend --memor
   -e DEBUG=False -e ALLOWED_HOSTS=localhost,127.0.0.1 \
   -e CELERY_BROKER_URL=redis://redis:6379/0 -e CELERY_RESULT_BACKEND=redis://redis:6379/1 \
   -e REDIS_CACHE_URL=redis://redis:6379/2 -e ANALISIS_ASINCRONO=True \
+  -e CP25_ENTORNO_AISLADO=1 \
   -e CP25_QA_USER_ID="$QA_USER" -e CP25_QA_DATASET_ID="$QA_DATASET" -e CP25_QA_ANALISIS_ID="$QA_ANALISIS" \
   "$IMAGE_WEB" sh -ec \
   '/app/.venv/bin/python manage.py collectstatic --noinput --verbosity 0 && exec /app/.venv/bin/gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 1 --timeout 90 --access-logfile /dev/null' >/dev/null
@@ -345,4 +353,101 @@ for url in urls:
 PY
 cat "$EVID/cp20_23_smoke_publico_vps.jsonl" | tee -a "$LOG"
 STEP=terminado
-log "CP-19/22 y smoke externo completados, contenedores QA a limpiar."
+log "CP-19/22 y smoke externo completados; sigue la carga sostenida y la cola QA."
+
+# CP-19: sostener 30 VU durante 600 s contra Nginx aislado. Resultados
+# por minuto, timeout 8 s, pausa 1 s/VU, interrupcion ante 5xx/timeout.
+STEP=load_30vu_10min_aislado
+RAM_PRE_CARGA=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+if (( RAM_PRE_CARGA < 4194304 )); then
+  log "CP-19: carga 30VU cancelada por seguridad: menos de 4 GiB de RAM disponibles."
+  exit 28
+fi
+log "CP-19: iniciando 30 VU durante 600s, solo GET de salud y dataset QA."
+LOAD_RC=0
+docker exec -i -e CP25_TEST_CARGA_SOSTENIDA=1 "$DJ" \
+  /app/.venv/bin/python - < "$CHECKER" | tee "$EVID/cp19_30vu_10min.jsonl" || LOAD_RC=$?
+if (( LOAD_RC )); then
+  log "CP-19: carga sostenida incompleta o RNF fuera de umbral, exit=$LOAD_RC; la recuperacion QA se verificara igualmente."
+fi
+
+# CP-25: simular perdida de disponibilidad de Redis y worker SOLO en replica.
+# La tarea usa la misma imagen QA del dump; se crea un nuevo Analisis en la
+# copia, sin subir multimedia a produccion ni escribir sobre el volumen vivo.
+STEP=preparacion_cola_aislada
+log "CP-25: encolando una inferencia QA mientras el worker temporal esta apagado."
+docker exec -i -e CP25_RECOVERY_PHASE=preparar "$DJ" /app/.venv/bin/python - < "$CHECKER" \
+  | tee "$EVID/cp25_cola_preparacion.jsonl"
+QA_ANALISIS_NUEVO=$(python3 - "$EVID/cp25_cola_preparacion.jsonl" <<'PY'
+import json,sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.startswith("CP25_COLA_JSON="):
+        data=json.loads(line.split("=", 1)[1])
+        if data.get("estado") == "EN_COLA":
+            print(int(data["id_analisis_qa_nuevo"]))
+            break
+else:
+    raise SystemExit("No se pudo preparar el analisis QA")
+PY
+)
+[[ "$QA_ANALISIS_NUEVO" =~ ^[0-9]+$ ]] || exit 24
+LLEN_ANTES=$(docker exec "$RD" redis-cli LLEN analisis | tr -d '\r\n')
+[[ "$LLEN_ANTES" =~ ^[0-9]+$ ]] && (( LLEN_ANTES > 0 )) || {
+  log "CP-25: ERROR: no se encontro trabajo en la cola temporal"; exit 24;
+}
+log "CP-25: Redis AOF aislado contiene $LLEN_ANTES trabajo(s) antes del reinicio."
+
+STEP=reinicio_redis_aislado
+sleep 2
+RESTART_START=$(date +%s)
+docker restart -t 3 "$RD" >/dev/null
+READY=0
+for _ in $(seq 1 30); do
+  if [[ "$(docker exec "$RD" redis-cli PING 2>/dev/null)" == PONG ]]; then READY=1; break; fi
+  sleep 1
+done
+(( READY )) || { log "CP-25: ERROR: Redis aislado no recupero disponibilidad"; exit 25; }
+LLEN_DESPUES=$(docker exec "$RD" redis-cli LLEN analisis | tr -d '\r\n')
+[[ "$LLEN_DESPUES" =~ ^[0-9]+$ ]] && (( LLEN_DESPUES >= LLEN_ANTES )) || {
+  log "CP-25: ERROR: desaparecieron tareas pendientes tras reiniciar Redis aislado"; exit 25;
+}
+log "CP-25: cola persistida con AOF tras reinicio ($LLEN_ANTES -> $LLEN_DESPUES)."
+
+STEP=arranque_worker_aislado
+RAM_PRE_WORKER=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+if (( RAM_PRE_WORKER < 4194304 )); then
+  log "CP-25: worker YOLO QA cancelado por seguridad: menos de 4 GiB de RAM disponibles."
+  exit 26
+fi
+# Solo esta carpeta de la COPIA admite nuevas imagenes anotadas por django.
+mkdir -p "$WORK/media/analisis/segmentadas"
+DJANGO_UID=$(docker exec "$DJ" id -u)
+chown "$DJANGO_UID" "$WORK/media/analisis/segmentadas"
+docker run -d --rm --name "$CW" --network "$NET" --network-alias celery-qa \
+  --memory=3072m --cpus=1.5 \
+  --mount "type=bind,src=$WORK/media,dst=/app/media" \
+  -e "SECRET_KEY=$SECRET" -e ALLOWED_HOSTS=localhost,127.0.0.1 \
+  -e DATABASE_NAME=qa_restore -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
+  -e DATABASE_HOST=database -e DATABASE_PORT=5432 \
+  -e CELERY_BROKER_URL=redis://redis:6379/0 \
+  -e CELERY_RESULT_BACKEND=redis://redis:6379/1 \
+  -e REDIS_CACHE_URL=redis://redis:6379/2 -e ANALISIS_ASINCRONO=True \
+  -e CP25_ENTORNO_AISLADO=1 -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
+  "$IMAGE_WEB" /app/.venv/bin/celery -A core worker --loglevel=warning \
+    -Q analisis --concurrency=1 --pool=solo >/dev/null
+
+STEP=verificacion_worker_aislado
+log "CP-25: esperando YOLO real en un worker aislado y comprobando idempotencia."
+docker exec -i -e CP25_RECOVERY_PHASE=verificar \
+  -e CP25_RECOVERY_ANALYSIS_ID="$QA_ANALISIS_NUEVO" "$DJ" \
+  /app/.venv/bin/python - < "$CHECKER" | tee "$EVID/cp25_cola_verificacion.jsonl"
+RESTART_TOTAL=$(( $(date +%s) - RESTART_START ))
+log "CP-25: reinicio Redis + arranque worker + tarea YOLO QA: $RESTART_TOTAL s. NO es RTO de failover real."
+docker rm -f -v "$CW" >/dev/null 2>&1 || true
+
+STEP=terminado
+log "CP-19 y CP-25 ampliados: prueba sostenida y recuperacion de cola aislada finalizadas."
+if (( LOAD_RC )); then
+  log "CP-19: el veredicto de carga fue NO APROBADO, comprobar evidencia cp19_30vu_10min.jsonl."
+  exit "$LOAD_RC"
+fi
