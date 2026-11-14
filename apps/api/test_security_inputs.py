@@ -6,11 +6,32 @@ SQLite temporal. No son un pentest ni demuestran ausencia universal de XSS/SQLi.
 
 from datetime import date
 from html import escape
+from unittest.mock import patch
 
-from django.test import override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import SimpleTestCase, override_settings
+from rest_framework import serializers
 from rest_framework.test import APITestCase
 
 from .models import Muestra, Rol, Usuario
+from .serializers import AnalisisCreateSerializer
+
+
+class ImagenInvalidaSinHeifTests(SimpleTestCase):
+    def test_archivo_invalido_con_plugin_heif_ausente_devuelve_error_validacion(self):
+        imagen = SimpleUploadedFile("falsa.png", b"esto no es un PNG", content_type="image/png")
+        error = ModuleNotFoundError("No module named 'pi_heif'", name="pi_heif")
+        with patch("apps.api.serializers.Image.open", side_effect=error):
+            with self.assertRaises(serializers.ValidationError) as context:
+                AnalisisCreateSerializer().validate_imagen(imagen)
+        self.assertIn("El archivo no contiene una imagen válida", str(context.exception))
+
+    def test_error_de_dependencia_no_relacionada_no_se_oculta(self):
+        imagen = SimpleUploadedFile("falsa.png", b"esto no es un PNG", content_type="image/png")
+        error = ModuleNotFoundError("No module named 'otro_modulo'", name="otro_modulo")
+        with patch("apps.api.serializers.Image.open", side_effect=error):
+            with self.assertRaises(ModuleNotFoundError):
+                AnalisisCreateSerializer().validate_imagen(imagen)
 
 
 @override_settings(

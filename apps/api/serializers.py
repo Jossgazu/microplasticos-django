@@ -432,6 +432,14 @@ class AnalisisCreateSerializer(serializers.ModelSerializer):
             imagen.seek(posicion)
         except (UnidentifiedImageError, OSError) as exc:
             raise serializers.ValidationError("El archivo no contiene una imagen válida.") from exc
+        except ModuleNotFoundError as exc:
+            # Ultralytics sustituye PIL.Image.open y, ante archivos inválidos,
+            # intenta registrar opcionalmente HEIF mediante pi_heif. Una imagen
+            # inválida de tipo PNG/JPEG/WebP debe recibir HTTP 400 aunque ese
+            # complemento no esté instalado en la imagen Linux de producción.
+            if exc.name != "pi_heif":
+                raise
+            raise serializers.ValidationError("El archivo no contiene una imagen válida.") from exc
         return imagen
 
 
