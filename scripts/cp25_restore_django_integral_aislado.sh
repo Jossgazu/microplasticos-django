@@ -240,5 +240,99 @@ STEP=rendimiento_aislado
 log "CP-19: iniciando stress y peak HTTP controlados contra Nginx aislado."
 docker exec -i -e CP25_TEST_RENDIMIENTO=1 "$DJ" /app/.venv/bin/python - < "$CHECKER" |
   tee -a "$EVID/respuestas_sanitizadas.jsonl"
-STEP=terminado
 log "CP-19: perfiles de stress y peak terminados; no equivale a p95 30VU/10min ni a YOLO concurrente."
+
+# CP-22: regresar la suite Django EN EL VPS, pero sin usar PostgreSQL de
+# produccion ni el dump recuperado como base de tests. Ejecutar dos procesos
+# efimeros separados; SQLite usa :memory: y PostgreSQL crea test_qa_restore
+# exclusivamente en el contenedor PostgreSQL temporal de esta prueba.
+# El volumen multimedia del test es tmpfs independiente de /app/media.
+STEP=regresion_backend_sqlite_vps
+log "CP-22: ejecutando suite Django completa en contenedor QA efimero con SQLite :memory:."
+if docker run --rm --name "$RUN_ID-unit-sqlite" --network "$NET" \
+    --memory=1536m --cpus=1.5 \
+    --tmpfs /app/media:rw,nosuid,nodev,mode=1777,size=134217728 \
+    -e "SECRET_KEY=$SECRET" -e DATABASE_NAME=qa_restore \
+    -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
+    -e DATABASE_HOST=database -e DATABASE_PORT=5432 \
+    -e CELERY_BROKER_URL=redis://redis:6379/0 \
+    -e CELERY_RESULT_BACKEND=redis://redis:6379/1 \
+    -e REDIS_CACHE_URL=redis://redis:6379/2 \
+    "$IMAGE_WEB" /app/.venv/bin/python manage.py test \
+      --settings=core.test_settings --verbosity=1 \
+      > "$EVID/cp22_backend_sqlite_vps.log" 2>&1; then
+  tail -n 12 "$EVID/cp22_backend_sqlite_vps.log" | tee -a "$LOG"
+  log "CP-22: suite completa de tests Django finalizada con codigo 0 en VPS (SQLite aislado)."
+else
+  codigo=$?
+  tail -n 25 "$EVID/cp22_backend_sqlite_vps.log" | tee -a "$LOG"
+  log "CP-22: suite Django fallida en VPS, exit=$codigo; no afecta produccion."
+  exit 21
+fi
+
+STEP=regresion_backend_postgres_vps
+log "CP-22: ejecutando migraciones DATASETM contra test_qa_restore en PostgreSQL efimero."
+if docker run --rm --name "$RUN_ID-unit-postgres" --network "$NET" \
+    --memory=1536m --cpus=1.5 \
+    --tmpfs /app/media:rw,nosuid,nodev,mode=1777,size=134217728 \
+    -e "SECRET_KEY=$SECRET" -e DATABASE_NAME=qa_restore \
+    -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
+    -e DATABASE_HOST=database -e DATABASE_PORT=5432 \
+    -e CELERY_BROKER_URL=redis://redis:6379/0 \
+    -e CELERY_RESULT_BACKEND=redis://redis:6379/1 \
+    -e REDIS_CACHE_URL=redis://redis:6379/2 \
+    "$IMAGE_WEB" /app/.venv/bin/python manage.py test \
+      apps.api.test_dataset_batch_migration \
+      --settings=core.pg_migration_test_settings --verbosity=1 \
+      > "$EVID/cp22_migraciones_postgres_vps.log" 2>&1; then
+  tail -n 12 "$EVID/cp22_migraciones_postgres_vps.log" | tee -a "$LOG"
+  log "CP-22: tests de migraciones PostgreSQL finalizados con codigo 0."
+else
+  codigo=$?
+  tail -n 25 "$EVID/cp22_migraciones_postgres_vps.log" | tee -a "$LOG"
+  log "CP-22: tests de migraciones PostgreSQL fallidos, exit=$codigo; no afecta produccion."
+  exit 22
+fi
+STEP=terminado
+log "CP-19 + CP-22: rendimiento, regresion Django y migraciones QA completados en replica temporal."
+
+# Comprobacion HTTP publica desde el propio VPS: limitada a 4 GET anonimos.
+# NO hace login, crawler, fuzzing, POST, active scan ni carga concurrente.
+# El HTML de la SPA por si solo NO prueba que el JavaScript renderice.
+STEP=smoke_publico_vps
+log "CP-20/CP-23: comprobando cuatro GET publicos de solo lectura desde VPS."
+python3 - > "$EVID/cp20_23_smoke_publico_vps.jsonl" <<'PY'
+import json
+import urllib.error
+import urllib.request
+
+urls = (
+    "https://microplastscan.online/",
+    "https://microplastscan.online/login",
+    "https://microplastscan.online/registro",
+    "https://microplasticos.duckdns.org/healthz/",
+)
+for url in urls:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "PFC-CP20-ReadOnly-20261114"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            info = {
+                "endpoint": url,
+                "status": resp.status,
+                "server": resp.headers.get("Server"),
+                "cf_ray": bool(resp.headers.get("CF-Ray")),
+                "hsts": bool(resp.headers.get("Strict-Transport-Security")),
+                "csp_enforced": bool(resp.headers.get("Content-Security-Policy")),
+                "csp_report_only": bool(resp.headers.get("Content-Security-Policy-Report-Only")),
+                "tipo": resp.headers.get_content_type(),
+                "prueba": "HTTP anonima; no interpreta JS",
+            }
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+        info = {"endpoint": url, "resultado": "ERROR", "tipo_error": type(exc).__name__}
+        if isinstance(exc, urllib.error.HTTPError):
+            info["status"] = exc.code
+    print(json.dumps(info, ensure_ascii=False, sort_keys=True), flush=True)
+PY
+cat "$EVID/cp20_23_smoke_publico_vps.jsonl" | tee -a "$LOG"
+STEP=terminado
+log "CP-19/22 y smoke externo completados, contenedores QA a limpiar."
