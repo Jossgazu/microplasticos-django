@@ -248,11 +248,18 @@ log "CP-19: perfiles de stress y peak terminados; no equivale a p95 30VU/10min n
 # exclusivamente en el contenedor PostgreSQL temporal de esta prueba.
 # El volumen multimedia del test es tmpfs independiente de /app/media.
 STEP=regresion_backend_sqlite_vps
-log "CP-22: ejecutando suite Django completa en contenedor QA efimero con SQLite :memory:."
+[[ -d "$COMPOSE_DIR/apps" && -d "$COMPOSE_DIR/core" ]] || {
+  log "CP-22: checkout de pruebas apps/core no disponible; no se toca produccion."
+  exit 21
+}
+log "CP-22: suite Django del checkout actual en contenedor QA efimero con SQLite :memory:."
 if docker run --rm --name "$RUN_ID-unit-sqlite" --network "$NET" \
     --memory=1536m --cpus=1.5 \
+    --mount "type=bind,src=$COMPOSE_DIR/apps,dst=/app/apps,readonly" \
+    --mount "type=bind,src=$COMPOSE_DIR/core,dst=/app/core,readonly" \
     --tmpfs /app/media:rw,nosuid,nodev,mode=1777,size=134217728 \
     -e "SECRET_KEY=$SECRET" -e DATABASE_NAME=qa_restore \
+    -e ALLOWED_HOSTS=localhost,127.0.0.1 -e PYTHONDONTWRITEBYTECODE=1 \
     -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
     -e DATABASE_HOST=database -e DATABASE_PORT=5432 \
     -e CELERY_BROKER_URL=redis://redis:6379/0 \
@@ -274,8 +281,11 @@ STEP=regresion_backend_postgres_vps
 log "CP-22: ejecutando migraciones DATASETM contra test_qa_restore en PostgreSQL efimero."
 if docker run --rm --name "$RUN_ID-unit-postgres" --network "$NET" \
     --memory=1536m --cpus=1.5 \
+    --mount "type=bind,src=$COMPOSE_DIR/apps,dst=/app/apps,readonly" \
+    --mount "type=bind,src=$COMPOSE_DIR/core,dst=/app/core,readonly" \
     --tmpfs /app/media:rw,nosuid,nodev,mode=1777,size=134217728 \
     -e "SECRET_KEY=$SECRET" -e DATABASE_NAME=qa_restore \
+    -e ALLOWED_HOSTS=localhost,127.0.0.1 -e PYTHONDONTWRITEBYTECODE=1 \
     -e DATABASE_USER=qa_restore -e "DATABASE_PASSWORD=$PW" \
     -e DATABASE_HOST=database -e DATABASE_PORT=5432 \
     -e CELERY_BROKER_URL=redis://redis:6379/0 \
