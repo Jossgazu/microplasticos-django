@@ -95,6 +95,14 @@ services:
       - traefik.http.routers.microplasticos-https.tls=true
       - traefik.http.routers.microplasticos-https.tls.certresolver=letsencrypt
       - traefik.http.routers.microplasticos-https.service=microplasticos-service
+      # Entrada HTTP propia: redirige al mismo host y ruta por HTTPS.
+      # No añadir de nuevo el dominio en Dokploy > Domains del backend.
+      - traefik.http.routers.microplasticos-http.rule=Host(`microplasticos.duckdns.org`)
+      - traefik.http.routers.microplasticos-http.entrypoints=web
+      - traefik.http.routers.microplasticos-http.service=microplasticos-service
+      - traefik.http.routers.microplasticos-http.middlewares=microplasticos-redirect-https
+      - traefik.http.middlewares.microplasticos-redirect-https.redirectscheme.scheme=https
+      - traefik.http.middlewares.microplasticos-redirect-https.redirectscheme.permanent=true
       - traefik.http.services.microplasticos-service.loadbalancer.server.port=80
 
   database:

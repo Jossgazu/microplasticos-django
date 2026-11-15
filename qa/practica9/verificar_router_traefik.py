@@ -1,4 +1,4 @@
-"""Verifica routers del dominio en un JSON de docker inspect (solo lectura).
+"""Verifica routers HTTP y HTTPS del dominio en docker inspect (solo lectura).
 
 VPS: docker ps -q | xargs -r docker inspect | python3 qa/practica9/verificar_router_traefik.py
 No imprime secretos, IP privadas ni variables de entorno.
@@ -28,12 +28,30 @@ def auditar(contenedores):
                 "puerto": labels.get(
                     f"traefik.http.services.{servicio}.loadbalancer.server.port"),
                 "entrypoints": labels.get(base + ".entrypoints"),
+                "middleware": labels.get(base + ".middlewares"),
+                "redirectscheme": labels.get(
+                    "traefik.http.middlewares.microplasticos-redirect-https.redirectscheme.scheme"),
+                "permanent": labels.get(
+                    "traefik.http.middlewares.microplasticos-redirect-https.redirectscheme.permanent"),
             })
+    # Son dos routers deliberados en el MISMO Nginx: web redirige,
+    # websecure publica la aplicación. No se permiten routers en backend.
+    by_name = {item["router"]: item for item in routers}
+    http = by_name.get("microplasticos-http", {})
+    https = by_name.get("microplasticos-https", {})
     ok = (
-        len(routers) == 1 and
-        "nginx" in routers[0]["contenedor"] and
-        routers[0]["puerto"] == "80" and
-        routers[0]["entrypoints"] == "websecure"
+        len(routers) == 2 and
+        set(by_name) == {"microplasticos-http", "microplasticos-https"} and
+        all(
+            "nginx" in x["contenedor"] and x["servicio"] == "microplasticos-service"
+            and x["puerto"] == "80"
+            for x in routers
+        ) and
+        http.get("entrypoints") == "web" and
+        http.get("middleware") == "microplasticos-redirect-https" and
+        http.get("redirectscheme") == "https" and
+        http.get("permanent") == "true" and
+        https.get("entrypoints") == "websecure"
     )
     return ok, routers
 
