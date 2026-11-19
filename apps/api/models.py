@@ -274,6 +274,10 @@ class Analisis(models.Model):
     fecha_fin_procesamiento = models.DateTimeField(null=True, blank=True)
     fecha_analisis = models.DateTimeField(auto_now_add=True)
     ruta_imagen_original = models.FileField(upload_to=ruta_analisis_original, max_length=260)
+    # Nombre recibido en la subida antes de reemplazarlo por UUID en media.
+    # Permite recuperar identificadores de laboratorio (p.ej. "LC C4.jpg")
+    # para el CSV; los análisis históricos no tienen ese dato y quedan vacíos.
+    nombre_archivo_original = models.CharField(max_length=255, blank=True, default='')
     ruta_imagen_segmentada = models.FileField(upload_to=ruta_analisis_anotada,
                                               max_length=260, null=True, blank=True)
     canal_led = models.CharField(max_length=20)

@@ -60,7 +60,9 @@ class AdminReportAccessTests(TestCase):
 
         csv = self.client.get(f"/api/v1/resultados/exportar/?analisis_ids={self.analisis.pk}")
         self.assertEqual(csv.status_code, 200)
-        self.assertIn(str(self.particula.pk), b"".join(csv.streaming_content).decode("utf-8"))
+        contenido = b"".join(csv.streaming_content).decode("utf-8-sig")
+        self.assertIn("Linea;Cuadrado;Cantidad;Tipo;Color", contenido)
+        self.assertIn(";1;FIBRA;ROJO;", contenido)
 
     def test_propietario_sigue_pudiendo_consultar_sus_resultados(self):
         self.autenticar(self.dueno)

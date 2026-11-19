@@ -317,6 +317,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "fecha_inicio_procesamiento",
             "fecha_fin_procesamiento",
             "fecha_analisis",
+            "nombre_archivo_original",
             "ruta_imagen_original",
             "ruta_imagen_segmentada",
             "canal_led",

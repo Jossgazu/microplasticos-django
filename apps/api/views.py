@@ -1,6 +1,9 @@
 import csv
 import json
 import logging
+import math
+import re
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from django.conf import settings
@@ -502,9 +505,13 @@ class AnalisisListCreateView(StandardAPIView):
                 descripcion="Lote individual creado por cliente antiguo",
             )
         try:
+            # El archivo guardado utiliza UUID: sin conservar aqui el nombre
+            # original no es posible reconstruir "Linea" y "Cuadrado".
+            nombre_recibido = Path(serializer.validated_data["ruta_imagen_original"].name).name
             analisis = serializer.save(
                 fk_usuario=request.user,
                 fk_dataset=lote,
+                nombre_archivo_original=nombre_recibido[:255],
                 # Muestra inmediatamente la versión elegida, también mientras
                 # Celery mantiene la imagen en cola; el worker deja luego la
                 # versión realmente utilizada en el registro definitivo.
@@ -1150,6 +1157,12 @@ class Echo:
 class ResultadosExportarView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
+    COLUMNAS_LABORATORIO = (
+        "Linea", "Cuadrado", "Cantidad", "Tipo", "Color",
+        "Altura total µm", "Diametro µm", "Volumen cm3", "Diametro en mm",
+    )
+
+    # Permanece disponible como ?formato=tecnico para consumidores previos.
     COLUMNAS = (
         "muestra",
         "punto_monitoreo",
@@ -1189,10 +1202,14 @@ class ResultadosExportarView(StandardAPIView):
             OpenApiParameter("estado", str),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
+            OpenApiParameter("formato", str, description="laboratorio (por defecto) o tecnico (formato anterior)."),
         ],
         responses={(200, "text/csv"): None, 400: None},
     )
     def get(self, request):
+        formato = request.query_params.get("formato", "laboratorio").lower()
+        if formato not in ("laboratorio", "tecnico"):
+            return self.error("formato debe ser laboratorio o tecnico.", status=status.HTTP_400_BAD_REQUEST)
         particulas = (
             Particula.objects.all()
             .select_related("fk_analisis", "fk_analisis__fk_muestra")
@@ -1249,20 +1266,71 @@ class ResultadosExportarView(StandardAPIView):
             particulas = particulas.filter(fk_analisis__fecha_analisis__date__lte=fecha)
 
         response = StreamingHttpResponse(
-            self._filas(particulas), content_type="text/csv; charset=utf-8"
+            self._filas(particulas, formato=formato), content_type="text/csv; charset=utf-8"
         )
         response["Content-Disposition"] = 'attachment; filename="resultados.csv"'
         return response
 
-    def _filas(self, particulas):
+    @staticmethod
+    def _linea_cuadrado(nombre_archivo):
+        """Extrae exclusivamente codigos explícitos del nombre original.
+
+        Archivos renombrados a UUID o históricos sin nombre original no se
+        asignan heurísticamente a una cuadrícula inexistente.
+        """
+        stem = Path(nombre_archivo or "").stem.strip()
+        encontrado = re.match(r"^(L[A-Z])\s*[-_ ]?\s*(C\s*\d+)(?=$|[\s._(\-])", stem, re.IGNORECASE)
+        if not encontrado:
+            return "", ""
+        return encontrado.group(1).upper(), re.sub(r"\s+", "", encontrado.group(2)).upper()
+
+    @staticmethod
+    def _dimensiones_caja(particula):
+        """Lado mayor/menor del bbox calibrado, NO medidas físicas 3D.
+
+        No estimar µm/px desde el área: puede proceder de una máscara y no
+        equivaler al área de la caja. Sin escala almacenada, dejar vacío.
+        """
+        bbox = particula.bbox_xyxy
+        escala = particula.escala_um_por_pixel
+        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or escala is None:
+            return "", ""
+        try:
+            coordenadas = [float(v) for v in bbox]
+            factor = float(escala)
+            ancho = coordenadas[2] - coordenadas[0]
+            alto = coordenadas[3] - coordenadas[1]
+            if not all(math.isfinite(v) for v in (*coordenadas, factor)):
+                return "", ""
+            if factor <= 0 or ancho <= 0 or alto <= 0:
+                return "", ""
+        except (TypeError, ValueError, OverflowError):
+            return "", ""
+        return max(ancho, alto) * factor, min(ancho, alto) * factor
+
+    def _filas(self, particulas, *, formato="laboratorio"):
         writer = csv.writer(Echo(), delimiter=";")
-        columnas = list(self.COLUMNAS)
+        columnas = list(self.COLUMNAS_LABORATORIO if formato == "laboratorio" else self.COLUMNAS)
         columnas[0] = "\ufeff" + columnas[0]
         yield writer.writerow(columnas)
 
         for particula in particulas.iterator():
             analisis = particula.fk_analisis
             muestra = analisis.fk_muestra
+            if formato == "laboratorio":
+                linea, cuadrado = self._linea_cuadrado(analisis.nombre_archivo_original)
+                altura, diametro = self._dimensiones_caja(particula)
+                # Cantidad es 1 por detección; sin medición de profundidad no
+                # existe volumen físico justificable en cm³ para exportar.
+                yield writer.writerow([
+                    linea, cuadrado, 1,
+                    particula.clase_n4, particula.clase_n3,
+                    f"{altura:.3f}" if altura != "" else "",
+                    f"{diametro:.3f}" if diametro != "" else "",
+                    "",
+                    f"{diametro / 1000:.6f}" if diametro != "" else "",
+                ])
+                continue
             yield writer.writerow(
                 [
                     muestra.codigo,

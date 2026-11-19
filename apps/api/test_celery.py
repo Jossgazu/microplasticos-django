@@ -19,12 +19,14 @@ class ColaAnalisisTests(APIBaseTestCase):
         with tempfile.TemporaryDirectory() as medio, override_settings(MEDIA_ROOT=medio):
             respuesta = self.client.post(
                 "/api/v1/analisis/",
-                {"muestra_id": self.muestra.pk, "canal_led": "BLANCO", "imagen": imagen_prueba()},
+                {"muestra_id": self.muestra.pk, "canal_led": "BLANCO", "imagen": imagen_prueba("LC C4.png")},
                 format="multipart",
             )
             self.assertEqual(respuesta.status_code, status.HTTP_202_ACCEPTED)
             registro = Analisis.objects.get(pk=respuesta.data["results"]["id_analisis"])
             self.assertEqual(registro.estado, "EN_COLA")
+            self.assertEqual(registro.nombre_archivo_original, "LC C4.png")
+            self.assertNotIn("LC C4", registro.ruta_imagen_original.name)
             self.assertIsNotNone(registro.id_tarea)
             self.assertTrue(registro.ruta_imagen_original.storage.exists(registro.ruta_imagen_original.name))
             self.assertEqual(registro.particulas.count(), 0)
@@ -34,6 +36,7 @@ class ColaAnalisisTests(APIBaseTestCase):
             detalle = self.client.get(f"/api/v1/analisis/{registro.pk}/")
             self.assertEqual(detalle.status_code, status.HTTP_200_OK)
             self.assertEqual(detalle.data["results"]["estado"], "EN_COLA")
+            self.assertEqual(detalle.data["results"]["nombre_archivo_original"], "LC C4.png")
             listado = self.client.get("/api/v1/analisis/?estado=EN_COLA")
             self.assertEqual(listado.status_code, status.HTTP_200_OK)
             self.assertEqual(listado.data["count"], 1)

@@ -35,6 +35,11 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         contenido = b''.join(response.streaming_content).decode('utf-8-sig')
         return list(csv.DictReader(io.StringIO(contenido), delimiter=';'))
 
+    def _cabecera_csv(self, response):
+        self.assertEqual(response.status_code, 200)
+        contenido = b''.join(response.streaming_content).decode('utf-8-sig')
+        return next(csv.reader(io.StringIO(contenido), delimiter=';'))
+
     def test_anonimo_sin_jwt_no_puede_exportar(self):
         self.assertEqual(self.client.get(ENDPOINT).status_code, status.HTTP_401_UNAUTHORIZED)
 
@@ -52,18 +57,66 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self._particula(a2, 'FIBRA', 80)
         filas = self._leer_csv(self.client.get(ENDPOINT, {'analisis_ids': f'{a1.pk},{a2.pk}'}))
         self.assertEqual(len(filas), 3)
-        self.assertEqual({str(a1.pk), str(a2.pk)}, {f['id_analisis'] for f in filas})
-        self.assertEqual([f['clase_n4'] for f in filas], ['FIBRA', 'FRAGMENTO', 'FIBRA'])
-        self.assertTrue(all(f['muestra'] == self.muestra.codigo for f in filas))
-        self.assertEqual(filas[0]['modelo_version'], 'bestv2-qa')
-        self.assertEqual(len(filas[0]), 26)
-        self.assertEqual(filas[0]['area_um2'], '120.00')
-        self.assertEqual(filas[0]['color_rgb'], '[22, 40, 200]')
-        self.assertEqual(filas[0]['fuente_color'], 'MASCARA')
-        self.assertEqual(filas[0]['segmentacion_xy'], '[[0, 0], [10, 0], [10, 10], [0, 10]]')
+        self.assertEqual([f['Tipo'] for f in filas], ['FIBRA', 'FRAGMENTO', 'FIBRA'])
+        self.assertEqual([f['Cantidad'] for f in filas], ['1', '1', '1'])
+        self.assertTrue(all(f['Color'] == 'AZUL' for f in filas))
+        self.assertEqual(list(filas[0]), [
+            'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
+            'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+        ])
+        # Sin nombre original, ni bbox calibrado de esta partícula, ni
+        # profundidad real: no se completan medidas por inferencia arbitraria.
+        self.assertEqual(filas[0]['Linea'], '')
+        self.assertEqual(filas[0]['Cuadrado'], '')
+        self.assertEqual(filas[0]['Volumen cm3'], '')
+        self.assertEqual(filas[0]['Diametro µm'], '')
+        self.assertEqual(filas[0]['Altura total µm'], '')
+
+        # Los consumidores previos mantienen acceso al CSV técnico con todas
+        # las columnas de trazabilidad mediante una opción explícita.
+        tecnico = self._leer_csv(self.client.get(ENDPOINT, {
+            'analisis_ids': f'{a1.pk},{a2.pk}', 'formato': 'tecnico',
+        }))
+        self.assertEqual({str(a1.pk), str(a2.pk)}, {f['id_analisis'] for f in tecnico})
+        self.assertEqual(len(tecnico[0]), 26)
+        self.assertEqual(tecnico[0]['color_rgb'], '[22, 40, 200]')
+        self.assertEqual(tecnico[0]['area_um2'], '120.00')
+        self.assertEqual(tecnico[0]['segmentacion_xy'], '[[0, 0], [10, 0], [10, 10], [0, 10]]')
         for a in (a1, a2):
             resumen = self.client.get(f'/api/v1/analisis/{a.pk}/reporte/')
             self.assertEqual(resumen.status_code, 200)
+
+    def test_csv_laboratorio_desde_nombre_real_y_bbox_calibrado(self):
+        self.autenticar()
+        a1 = self._analisis(5)
+        a1.nombre_archivo_original = 'LC C10.jpg'
+        a1.save(update_fields=['nombre_archivo_original'])
+        fibra = self._particula(a1, 'FIBRA', 120)
+        fibra.bbox_xyxy = [10, 20, 50, 120]
+        fibra.escala_um_por_pixel = '0.500000'
+        fibra.save(update_fields=['bbox_xyxy', 'escala_um_por_pixel'])
+        fila, = self._leer_csv(self.client.get(ENDPOINT, {'analisis': a1.pk}))
+        self.assertEqual(fila, {
+            'Linea': 'LC', 'Cuadrado': 'C10', 'Cantidad': '1', 'Tipo': 'FIBRA',
+            'Color': 'AZUL', 'Altura total µm': '50.000',
+            'Diametro µm': '20.000', 'Volumen cm3': '', 'Diametro en mm': '0.020000',
+        })
+
+    def test_csv_no_inventa_codigo_de_imagen_por_ruta_uuid_ni_medidas_sin_escala(self):
+        self.autenticar()
+        a1 = self._analisis(6)
+        a1.nombre_archivo_original = 'micrografia_sin_codigo.png'
+        a1.save(update_fields=['nombre_archivo_original'])
+        fragmento = self._particula(a1, 'FRAGMENTO', 80)
+        fragmento.bbox_xyxy = [10, 20, 20, 50]
+        fragmento.save(update_fields=['bbox_xyxy'])
+        fila, = self._leer_csv(self.client.get(ENDPOINT, {'analisis': a1.pk}))
+        self.assertEqual(fila['Linea'], '')
+        self.assertEqual(fila['Cuadrado'], '')
+        self.assertEqual(fila['Altura total µm'], '')
+        self.assertEqual(fila['Diametro µm'], '')
+        self.assertEqual(fila['Diametro en mm'], '')
+        self.assertEqual(fila['Volumen cm3'], '')
 
     def test_aislamiento_horizontal_no_incluye_particulas_ajenas(self):
         otro = Usuario.objects.create_user(username='cp08otro', email='cp08otro@example.test',
@@ -77,6 +130,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.autenticar()
         self.assertEqual(self.client.get(ENDPOINT, {'analisis_ids': '1,1 OR 1=1'}).status_code, 400)
         self.assertEqual(self.client.get(ENDPOINT, {'fecha_desde': '2026-15-60'}).status_code, 400)
+        self.assertEqual(self.client.get(ENDPOINT, {'formato': 'invalido'}).status_code, 400)
 
     def test_filtros_de_fecha_invalidos_en_listados_y_exportador_reciben_400(self):
         self.autenticar()
@@ -91,3 +145,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self._analisis(4)
         filas = self._leer_csv(self.client.get(ENDPOINT))
         self.assertEqual(filas, [])
+        self.assertEqual(self._cabecera_csv(self.client.get(ENDPOINT)), [
+            'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
+            'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+        ])
