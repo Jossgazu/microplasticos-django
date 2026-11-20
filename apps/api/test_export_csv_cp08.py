@@ -78,7 +78,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
             'analisis_ids': f'{a1.pk},{a2.pk}', 'formato': 'tecnico',
         }))
         self.assertEqual({str(a1.pk), str(a2.pk)}, {f['id_analisis'] for f in tecnico})
-        self.assertEqual(len(tecnico[0]), 26)
+        self.assertEqual(len(tecnico[0]), 29)
         self.assertEqual(tecnico[0]['color_rgb'], '[22, 40, 200]')
         self.assertEqual(tecnico[0]['area_um2'], '120.00')
         self.assertEqual(tecnico[0]['segmentacion_xy'], '[[0, 0], [10, 0], [10, 10], [0, 10]]')
@@ -148,4 +148,11 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertEqual(self._cabecera_csv(self.client.get(ENDPOINT)), [
             'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
             'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+        ])
+        self.assertEqual(self._cabecera_csv(self.client.get(ENDPOINT, {
+            'formato': 'casillas',
+        })), [
+            'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
+            'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+            'Casilla detectada', 'Partículas en casilla',
         ])

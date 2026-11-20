@@ -69,6 +69,10 @@
     .image-label { font-size: 9pt; font-weight: bold; color: #243c41; }
     .image-meta { font-size: 7.2pt; color: #687a7c; line-height: 1.4; padding: 3pt 0 5pt; }
     .image { max-width: 80mm; max-height: 58mm; margin-top: 3pt; }
+    .subsection-title { font-size: 10pt; font-weight: bold; color: #244d50; margin-top: 12pt; margin-bottom: 4pt; }
+    .auxiliary-table { margin-top: 6pt; font-size: 7.7pt; }
+    .auxiliary-table th { background-color: #edf2f1; color: #284549; font-weight: bold; padding: 6pt 5pt; text-align: left; }
+    .auxiliary-table td { padding: 5pt; border-bottom: 0.5pt solid #dee5e5; vertical-align: top; }
     .technical-notes { margin-top: 9pt; font-size: 8pt; color: #455b5f; line-height: 1.5; }
     .technical-notes td { padding: 6pt 7pt 6pt 0; border-bottom: 0.5pt solid #dee5e5; vertical-align: top; }
     .technical-notes .term { width: 25%; color: #243d42; font-weight: bold; }
@@ -121,7 +125,7 @@
     </tr>
   </table>
   <p class="identification">
-    <strong>Modelo(s):</strong> {{ modelos }} &nbsp; | &nbsp;
+    <strong>Modelo(s) de partículas:</strong> {{ modelos }} &nbsp; | &nbsp;
     <strong>Iluminación:</strong> {{ canales }} &nbsp; | &nbsp;
     <strong>Imágenes: {{ total_imagenes }}</strong> &nbsp; | &nbsp;
     <strong>Registro:</strong> Muestra #{{ id_muestra }}
@@ -212,7 +216,7 @@
       <td>
         <p class="image-index">FIG. {{ imagen.indice|stringformat:"02d" }}</p>
         <p class="image-label">Análisis #{{ imagen.id }} &nbsp; / &nbsp; {{ imagen.total }} detecciones</p>
-        <p class="image-meta">{{ imagen.modelo }} &nbsp; · &nbsp; {{ imagen.canal }}<br/>{{ imagen.estado }} &nbsp; · &nbsp; {{ imagen.fecha }}</p>
+        <p class="image-meta">Partículas: {{ imagen.modelo }} &nbsp; · &nbsp; {{ imagen.canal }}<br/>{{ imagen.estado }} &nbsp; · &nbsp; {{ imagen.fecha }}<br/>Casillas: {{ imagen.modelo_casillas }} &nbsp; · &nbsp; {{ imagen.estado_casillas }}</p>
         {% if imagen.vista %}<img class="image" src="{{ imagen.vista }}" alt="Vista del análisis {{ imagen.id }}" />
         {% else %}<p class="empty">Imagen no disponible.</p>{% endif %}
       </td>
@@ -220,6 +224,52 @@
       {% elif forloop.last %}<td>&nbsp;</td></tr>{% endif %}
     {% endfor %}
   </table>
+
+  <h3 class="subsection-title">03.1 &nbsp; Casillas detectadas por imagen</h3>
+  <p class="reading-note">Trazabilidad del segundo detector por análisis. Las etiquetas «Casilla 1», «Casilla 2», etc. son ordinales calculados por imagen y no identifican posiciones físicas de la cuadrícula. Las cajas se expresan en píxeles de la imagen original.</p>
+  <table class="auxiliary-table" repeat="1">
+    <thead><tr>
+      <th width="18%">Imagen / análisis</th>
+      <th width="31%">Modelo auxiliar</th>
+      <th width="30%">Estado del detector</th>
+      <th width="21%">Casillas</th>
+    </tr></thead>
+    <tbody>
+    {% for imagen in imagenes %}
+      <tr>
+        <td>{{ imagen.indice }} / #{{ imagen.id }}</td>
+        <td>{{ imagen.modelo_casillas }}</td>
+        <td>{{ imagen.estado_casillas }}</td>
+        <td>{{ imagen.total_casillas }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if filas_casillas %}
+  <table class="auxiliary-table" repeat="1">
+    <thead><tr>
+      <th width="16%">Casilla</th>
+      <th width="16%">Imagen / análisis</th>
+      <th width="35%">BBox [x1,y1] / [x2,y2] (px)</th>
+      <th width="15%">Confianza</th>
+      <th width="18%">Partículas</th>
+    </tr></thead>
+    <tbody>
+    {% for casilla in filas_casillas %}
+      <tr>
+        <td><strong>{{ casilla.etiqueta }}</strong><br/><span class="secondary">ID #{{ casilla.id }}</span></td>
+        <td>{{ casilla.imagen }} / #{{ casilla.analisis_id }}</td>
+        <td>{{ casilla.bbox }}</td>
+        <td>{{ casilla.confianza }}</td>
+        <td>{{ casilla.cantidad }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No se registraron casillas para las imágenes incluidas. Consulte el estado de cada análisis: «No configurado», «Sin detecciones» y «Error auxiliar» tienen significados diferentes.</p>
+  {% endif %}
+  <p class="caption">Las cantidades son partículas vinculadas a cada casilla en el análisis correspondiente; una detección sin asociación conserva su registro de partícula. La confianza pertenece al detector auxiliar de casillas.</p>
 
   {% if total_imagenes > 4 %}<div style="page-break-before: always;"></div>{% endif %}
   <table class="section-header" role="presentation">
@@ -231,6 +281,7 @@
     <tr><td class="term">Dimensiones*</td><td>El área corresponde a la máscara de segmentación cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja delimitadora en los demás casos. La longitud de caja equivale al lado mayor de la caja multiplicado por la escala almacenada; no es la longitud real de una fibra.</td></tr>
     <tr><td class="term">Calibración*</td><td>Los tamaños dependen de la escala en µm por píxel configurada durante la inferencia. {% if sin_calibracion %}{{ sin_calibracion }} detección(es) no registraron escala individual, por lo que no se presenta longitud calculada para ellas.{% else %}Las detecciones incluidas tienen una escala individual registrada.{% endif %} No se ha certificado aquí la exactitud metrológica.</td></tr>
     <tr><td class="term">Color y confianza</td><td>El RGB se obtiene de los píxeles segmentados cuando hay máscara o de la caja, que puede incluir fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
+    <tr><td class="term">Casillas auxiliares</td><td>El detector fijo de casillas se ejecuta después del detector de partículas. La relación se asigna por centro contenido y, en su defecto, por superposición; ante varias opciones se usa un desempate determinista. Las etiquetas son ordinales dentro de la imagen. Si el detector auxiliar falla, las partículas detectadas por el modelo principal se conservan.</td></tr>
     <tr><td class="term">Alcance del conteo</td><td>Las cifras se refieren únicamente a las imágenes incluidas en este dataset. No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
   </table>
   {% if observaciones %}<p class="remarks"><strong>Observaciones registradas en la muestra:</strong> {{ observaciones }}</p>{% endif %}

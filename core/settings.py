@@ -255,6 +255,18 @@ MODEL_IMAGE_SIZE = env.int('MODEL_IMAGE_SIZE', default=640)
 MODEL_DEVICE = env('MODEL_DEVICE', default='cpu')
 UM_POR_PIXEL = env.float('UM_POR_PIXEL', default=1.0)
 
+# Detector auxiliar fijo, independiente del catálogo seleccionable de microplásticos.
+# Los pesos PyTorch pueden contener pickle: activar sólo tras verificar procedencia,
+# SHA-256 y autorización explícita para deserializar ese checkpoint.
+BOXES_MODEL_ENABLED = env.bool('BOXES_MODEL_ENABLED', default=False)
+BOXES_MODEL_TRUSTED = env.bool('BOXES_MODEL_TRUSTED', default=False)
+BOXES_MODEL_PATH = env('BOXES_MODEL_PATH', default='')
+BOXES_MODEL_SHA256 = env('BOXES_MODEL_SHA256', default='')
+BOXES_MODEL_VERSION = env('BOXES_MODEL_VERSION', default='casillas-v1')
+BOXES_MODEL_CONFIDENCE = env.float('BOXES_MODEL_CONFIDENCE', default=0.25)
+BOXES_MODEL_IMAGE_SIZE = env.int('BOXES_MODEL_IMAGE_SIZE', default=640)
+BOXES_MODEL_DEVICE = env('BOXES_MODEL_DEVICE', default=MODEL_DEVICE)
+
 # Gunicorn solo acepta y registra imágenes; el worker Celery efectúa YOLO.
 # El estado y el historial residen en la base relacional, no en la RAM ni en Redis.
 ANALISIS_ASINCRONO = env.bool('ANALISIS_ASINCRONO', default=True)

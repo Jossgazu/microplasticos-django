@@ -26,10 +26,10 @@ RUN uv sync --frozen --no-build --no-install-project \
 COPY --chown=root:root apps/ ./apps/
 COPY --chown=root:root core/ ./core/
 COPY --chown=root:root --chmod=644 manage.py ./manage.py
-COPY --chown=root:root --chmod=644 modelos/best.pt ./modelos/best.pt
+COPY --chown=root:root --chmod=644 modelos/best.pt modelos/bestboxes.pt ./modelos/
 RUN chmod -R go-w /app/apps /app/core \
     && chmod 755 /app/modelos \
-    && chmod 644 /app/modelos/best.pt \
+    && chmod 644 /app/modelos/best.pt /app/modelos/bestboxes.pt \
     && mkdir -p /app/media /app/staticfiles \
     && chown -R django:django /app/media /app/staticfiles
 

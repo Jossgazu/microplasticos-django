@@ -6,6 +6,7 @@ Las imágenes se leen exclusivamente del storage del análisis ya autorizado.
 
 import base64
 import io
+import math
 from collections import Counter
 from statistics import median
 
@@ -82,12 +83,38 @@ def _color(particula):
     return ", ".join(map(str, rgb)), f"rgb({rgb[0]}, {rgb[1]}, {rgb[2]})"
 
 
+def _bbox_casilla(caja):
+    """Coordenadas en píxeles de la imagen original, sin asumir calibración."""
+    if not isinstance(caja, (list, tuple)) or len(caja) != 4:
+        return "—"
+    try:
+        valores = [float(valor) for valor in caja]
+    except (TypeError, ValueError, OverflowError):
+        return "—"
+    if not all(math.isfinite(valor) for valor in valores):
+        return "—"
+    return (
+        f"({valores[0]:.1f}, {valores[1]:.1f}) / "
+        f"({valores[2]:.1f}, {valores[3]:.1f})"
+    )
+
+
+def _estado_casillas(estado):
+    return {
+        "NO_CONFIGURADO": "No configurado",
+        "COMPLETADO": "Completado",
+        "SIN_DETECCIONES": "Sin detecciones",
+        "ERROR": "Error auxiliar",
+    }.get(estado, "No informado")
+
+
 def contexto_informe(analisis):
     """Prepara un documento técnico reproducible sin inferir resultados no medidos."""
     analisis = list(analisis)
     muestra = analisis[0].fk_muestra
     imagenes = []
     filas = []
+    filas_casillas = []
     formas = Counter()
     confianzas = []
     areas = []
@@ -99,12 +126,30 @@ def contexto_informe(analisis):
 
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
+        casillas = list(item.casillas.all())
+        conteos_casillas = Counter(
+            particula.fk_casilla_id for particula in particulas
+            if particula.fk_casilla_id is not None
+        )
+        for casilla in sorted(casillas, key=lambda casilla: (casilla.indice, casilla.pk)):
+            filas_casillas.append({
+                "id": casilla.pk,
+                "etiqueta": casilla.etiqueta,
+                "imagen": indice,
+                "analisis_id": item.pk,
+                "bbox": _bbox_casilla(casilla.bbox_xyxy),
+                "confianza": _numero(casilla.confianza, 3),
+                "cantidad": conteos_casillas[casilla.pk],
+            })
         modelos.add(item.modelo_version)
         canales.add(item.canal_led)
         imagenes.append({
             "indice": indice,
             "id": item.pk,
             "modelo": item.modelo_version,
+            "modelo_casillas": item.modelo_casillas_version or "No configurado",
+            "estado_casillas": _estado_casillas(item.estado_casillas),
+            "total_casillas": len(casillas),
             "canal": item.canal_led,
             "estado": item.estado.replace("_", " ").capitalize(),
             "fecha": _fecha(item.fecha_analisis, hora=True),
@@ -170,6 +215,8 @@ def contexto_informe(analisis):
         "fecha_emision": _fecha(timezone.now(), hora=True),
         "imagenes": imagenes,
         "filas": filas,
+        "filas_casillas": filas_casillas,
+        "total_casillas": len(filas_casillas),
         "distribucion": distribucion,
         "total_imagenes": len(imagenes),
         "imagenes_completadas": total_completadas,

@@ -1,13 +1,18 @@
 """Orquestación entre la inferencia YOLO y la persistencia del análisis."""
 
+import logging
 from decimal import Decimal
 from time import perf_counter
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
 
-from ..models import Analisis, Particula
+from ..models import Analisis, Casilla, Particula
+from .casillas import indice_casilla_particula, servicio_casillas
 from .inferencia import servicio_yolo
+
+logger = logging.getLogger(__name__)
 
 
 def ejecutar_analisis(analisis: Analisis) -> Analisis:
@@ -19,10 +24,25 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
         return analisis
     inicio = perf_counter()
     try:
-        resultado = servicio_yolo.analizar(analisis.ruta_imagen_original.path)
+        ruta_imagen = analisis.ruta_imagen_original.path
+        resultado = servicio_yolo.analizar(ruta_imagen)
+        # El auxiliar corre después del YOLO principal, con predict terminado.
+        # Un error del auxiliar no cancela detecciones válidas de partículas.
+        try:
+            resultado_casillas = servicio_casillas.analizar(ruta_imagen)
+        except Exception:
+            logger.exception('Error no crítico del detector de casillas en análisis %s', analisis.pk)
+            resultado_casillas = {
+                'casillas': [],
+                'estado_casillas': 'ERROR',
+                'modelo_casillas_version': (
+                    str(settings.BOXES_MODEL_VERSION)[:30] if settings.BOXES_MODEL_ENABLED else ''
+                ),
+            }
     finally:
         analisis.ruta_imagen_original.close()
 
+    casillas_detectadas = resultado_casillas['casillas']
     particulas = [
         Particula(
             fk_analisis=analisis,
@@ -55,6 +75,20 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
             return actual
         # Reintentos y redelivery no deben duplicar partículas.
         actual.particulas.all().delete()
+        actual.casillas.all().delete()
+        casillas_por_indice = {}
+        for caja in casillas_detectadas:
+            casilla = Casilla.objects.create(
+                fk_analisis=actual,
+                indice=caja['indice'],
+                etiqueta=caja['etiqueta'],
+                bbox_xyxy=caja['bbox_xyxy'],
+                confianza=Decimal(str(caja['confianza'])),
+            )
+            casillas_por_indice[casilla.indice] = casilla
+        for particula in particulas:
+            indice = indice_casilla_particula(particula.bbox_xyxy, casillas_detectadas)
+            particula.fk_casilla = casillas_por_indice.get(indice)
         Particula.objects.bulk_create(particulas)
         actual.ruta_imagen_segmentada.save(
             "anotada.jpg",
@@ -62,13 +96,16 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
             save=False,
         )
         actual.modelo_version = resultado["modelo_version"]
+        actual.estado_casillas = resultado_casillas['estado_casillas']
+        actual.modelo_casillas_version = resultado_casillas['modelo_casillas_version']
         actual.tiempo_procesamiento_s = Decimal(str(round(perf_counter() - inicio, 2)))
         actual.error_procesamiento = ""
         actual.estado = "COMPLETADO"
         actual.save(
             update_fields=[
                 "ruta_imagen_segmentada", "modelo_version", "tiempo_procesamiento_s",
-                "error_procesamiento", "estado",
+                "error_procesamiento", "estado", "estado_casillas",
+                "modelo_casillas_version",
             ]
         )
     return actual

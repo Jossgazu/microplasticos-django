@@ -426,7 +426,7 @@ class AnalisisListCreateView(StandardAPIView):
         analisis = (
             Analisis.objects.filter(fk_usuario=request.user)
             .select_related("fk_muestra")
-            .prefetch_related("particulas")
+            .prefetch_related("particulas", "casillas__particulas")
             .order_by("-fecha_analisis")
         )
 
@@ -891,7 +891,9 @@ class AnalisisDetailView(StandardAPIView):
         # La lectura de informes está permitida al propietario y al
         # administrador. Las acciones de creación/edición siguen bajo sus
         # controles de propiedad; esto no concede acceso a investigadores ajenos.
-        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related("particulas")
+        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related(
+            "particulas", "casillas__particulas",
+        )
         if not puede_consultar_analisis_ajeno(request.user):
             visibles = visibles.filter(fk_usuario=request.user)
         analisis = get_object_or_404(
@@ -1161,6 +1163,9 @@ class ResultadosExportarView(StandardAPIView):
         "Linea", "Cuadrado", "Cantidad", "Tipo", "Color",
         "Altura total µm", "Diametro µm", "Volumen cm3", "Diametro en mm",
     )
+    COLUMNAS_CASILLAS = COLUMNAS_LABORATORIO + (
+        "Casilla detectada", "Partículas en casilla",
+    )
 
     # Permanece disponible como ?formato=tecnico para consumidores previos.
     COLUMNAS = (
@@ -1190,6 +1195,9 @@ class ResultadosExportarView(StandardAPIView):
         "color_rgb",
         "fuente_color",
         "escala_um_por_pixel",
+        "id_casilla",
+        "casilla",
+        "particulas_en_casilla",
     )
 
     @extend_schema(
@@ -1202,19 +1210,28 @@ class ResultadosExportarView(StandardAPIView):
             OpenApiParameter("estado", str),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
-            OpenApiParameter("formato", str, description="laboratorio (por defecto) o tecnico (formato anterior)."),
+            OpenApiParameter("formato", str, description="laboratorio (9 columnas, por defecto), casillas o tecnico."),
         ],
         responses={(200, "text/csv"): None, 400: None},
     )
     def get(self, request):
         formato = request.query_params.get("formato", "laboratorio").lower()
-        if formato not in ("laboratorio", "tecnico"):
-            return self.error("formato debe ser laboratorio o tecnico.", status=status.HTTP_400_BAD_REQUEST)
+        if formato not in ("laboratorio", "casillas", "tecnico"):
+            return self.error(
+                "formato debe ser laboratorio, casillas o tecnico.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         particulas = (
             Particula.objects.all()
             .select_related("fk_analisis", "fk_analisis__fk_muestra")
-            .order_by("fk_analisis_id", "id_particula")
         )
+        # El CSV de nueve columnas conserva también su consulta original:
+        # las relaciones y el agregado de casillas sólo se piden al exportarlas.
+        if formato != "laboratorio":
+            particulas = particulas.select_related("fk_casilla").annotate(
+                particulas_en_casilla=Count("fk_casilla__particulas")
+            )
+        particulas = particulas.order_by("fk_analisis_id", "id_particula")
         if not puede_consultar_analisis_ajeno(request.user):
             particulas = particulas.filter(fk_analisis__fk_usuario=request.user)
 
@@ -1310,26 +1327,37 @@ class ResultadosExportarView(StandardAPIView):
 
     def _filas(self, particulas, *, formato="laboratorio"):
         writer = csv.writer(Echo(), delimiter=";")
-        columnas = list(self.COLUMNAS_LABORATORIO if formato == "laboratorio" else self.COLUMNAS)
+        if formato == "casillas":
+            columnas = list(self.COLUMNAS_CASILLAS)
+        elif formato == "laboratorio":
+            columnas = list(self.COLUMNAS_LABORATORIO)
+        else:
+            columnas = list(self.COLUMNAS)
         columnas[0] = "\ufeff" + columnas[0]
         yield writer.writerow(columnas)
 
         for particula in particulas.iterator():
             analisis = particula.fk_analisis
             muestra = analisis.fk_muestra
-            if formato == "laboratorio":
+            if formato in ("laboratorio", "casillas"):
                 linea, cuadrado = self._linea_cuadrado(analisis.nombre_archivo_original)
                 altura, diametro = self._dimensiones_caja(particula)
                 # Cantidad es 1 por detección; sin medición de profundidad no
                 # existe volumen físico justificable en cm³ para exportar.
-                yield writer.writerow([
+                fila = [
                     linea, cuadrado, 1,
                     particula.clase_n4, particula.clase_n3,
                     f"{altura:.3f}" if altura != "" else "",
                     f"{diametro:.3f}" if diametro != "" else "",
                     "",
                     f"{diametro / 1000:.6f}" if diametro != "" else "",
-                ])
+                ]
+                if formato == "casillas":
+                    fila.extend([
+                        particula.fk_casilla.etiqueta if particula.fk_casilla_id else "",
+                        particula.particulas_en_casilla if particula.fk_casilla_id else "",
+                    ])
+                yield writer.writerow(fila)
                 continue
             yield writer.writerow(
                 [
@@ -1359,6 +1387,9 @@ class ResultadosExportarView(StandardAPIView):
                     json.dumps(particula.color_rgb) if particula.color_rgb is not None else "",
                     particula.fuente_color,
                     particula.escala_um_por_pixel if particula.escala_um_por_pixel is not None else "",
+                    particula.fk_casilla_id or "",
+                    particula.fk_casilla.etiqueta if particula.fk_casilla_id else "",
+                    particula.particulas_en_casilla if particula.fk_casilla_id else "",
                 ]
             )
 

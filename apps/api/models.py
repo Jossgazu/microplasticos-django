@@ -285,6 +285,17 @@ class Analisis(models.Model):
                                                  null=True, blank=True,
                                                  validators=[MinValueValidator(0)])
     estado = models.CharField(max_length=15, choices=ESTADOS, default='EN_COLA')
+    # El detector auxiliar es independiente del modelo activo de microplásticos.
+    ESTADOS_CASILLAS = [
+        ('NO_CONFIGURADO', 'Sin modelo auxiliar'),
+        ('COMPLETADO', 'Casillas detectadas'),
+        ('SIN_DETECCIONES', 'Sin casillas detectadas'),
+        ('ERROR', 'Error del modelo auxiliar'),
+    ]
+    estado_casillas = models.CharField(
+        max_length=20, choices=ESTADOS_CASILLAS, default='NO_CONFIGURADO',
+    )
+    modelo_casillas_version = models.CharField(max_length=30, blank=True, default='')
 
     class Meta:
         db_table = 'ANALISIS'
@@ -293,11 +304,44 @@ class Analisis(models.Model):
         return f"Análisis #{self.id_analisis} – {self.fk_muestra.codigo}"
 
 
-# ---------- 7. PARTICULA ----------
+# ---------- 7. CASILLA Y PARTICULA ----------
+class Casilla(models.Model):
+    """Región identificada por el detector auxiliar en una imagen analizada."""
+
+    id_casilla = models.AutoField(primary_key=True)
+    fk_analisis = models.ForeignKey(
+        Analisis, on_delete=models.CASCADE, db_column='id_analisis',
+        related_name='casillas',
+    )
+    indice = models.PositiveIntegerField()
+    etiqueta = models.CharField(max_length=80)
+    bbox_xyxy = models.JSONField()
+    confianza = models.DecimalField(
+        max_digits=5, decimal_places=4,
+        validators=[MinValueValidator(0), MaxValueValidator(1)],
+    )
+
+    class Meta:
+        db_table = 'CASILLA'
+        ordering = ('indice',)
+        constraints = [
+            models.UniqueConstraint(
+                fields=('fk_analisis', 'indice'), name='casilla_indice_por_analisis',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.etiqueta} (análisis #{self.fk_analisis_id})"
+
+
 class Particula(models.Model):
     id_particula = models.AutoField(primary_key=True)
     fk_analisis = models.ForeignKey(Analisis, on_delete=models.PROTECT, db_column='id_analisis',
                                     related_name='particulas')
+    fk_casilla = models.ForeignKey(
+        Casilla, on_delete=models.SET_NULL, db_column='id_casilla',
+        related_name='particulas', null=True, blank=True,
+    )
     area_um2 = models.DecimalField(max_digits=12, decimal_places=2,
                                    validators=[MinValueValidator(0.01)])
     perimetro_um = models.DecimalField(max_digits=12, decimal_places=2,

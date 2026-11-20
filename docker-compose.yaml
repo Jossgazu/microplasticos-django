@@ -18,6 +18,9 @@ services:
       retries: 6
     volumes:
       - backend_media:/app/media
+      # Pesos YOLO de solo lectura (incluido el detector auxiliar opcional).
+      # Permite incorporar bestboxes.pt en el host sin incrustarlo en la imagen.
+      - ./modelos:/app/modelos:ro
     networks:
       - default
       # La API solo debe ser accesible desde nginx en esta red interna.
@@ -47,6 +50,7 @@ services:
       OPENBLAS_NUM_THREADS: "1"
     volumes:
       - backend_media:/app/media
+      - ./modelos:/app/modelos:ro
     depends_on:
       database:
         condition: service_healthy

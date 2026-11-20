@@ -11,7 +11,7 @@ from PIL import Image
 from pypdf import PdfReader
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Dataset, Muestra, Particula, Rol, Usuario
+from .models import Analisis, Casilla, Dataset, Muestra, Particula, Rol, Usuario
 from .services.reportes_pdf import contexto_informe, html_informe
 
 PDF = "/api/v1/resultados/exportar/pdf/"
@@ -229,6 +229,96 @@ class ExportacionPdfTests(TestCase):
             with self.subTest(texto=texto):
                 self.assertIn(texto, html)
         self.assertNotIn("<script>alert(1)</script>", html)
+
+    def test_pdf_casillas_incluye_modelos_estados_bbox_conteos_por_imagen(self):
+        primera = Casilla.objects.create(
+            fk_analisis=self.a1, indice=1, etiqueta="Casilla 1",
+            bbox_xyxy=[10, 20, 80, 100], confianza="0.9600",
+        )
+        Casilla.objects.create(
+            fk_analisis=self.a1, indice=2, etiqueta="Casilla 2",
+            bbox_xyxy=[100, 50, 160, 130], confianza="0.7200",
+        )
+        tercera = Casilla.objects.create(
+            fk_analisis=self.a2, indice=1, etiqueta="Casilla 1",
+            bbox_xyxy=[2, 4, 25, 40], confianza="0.8800",
+        )
+        self.particula.fk_casilla = primera
+        self.particula.save(update_fields=["fk_casilla"])
+        Particula.objects.create(
+            fk_analisis=self.a1, fk_casilla=primera,
+            area_um2="42.00", perimetro_um="22.00",
+            circularidad="0.8000", convexidad="0.9000",
+            clase_n1="NO_DETERMINADO", clase_n3="AZUL", clase_n4="FIBRA",
+            confianza_n4="0.8800", bbox_xyxy=[12, 22, 26, 41],
+        )
+        Particula.objects.create(
+            fk_analisis=self.a2, fk_casilla=tercera,
+            area_um2="25.00", perimetro_um="18.00",
+            circularidad="0.8000", convexidad="0.9000",
+            clase_n1="NO_DETERMINADO", clase_n3="GRIS", clase_n4="FRAGMENTO",
+            confianza_n4="0.7400", bbox_xyxy=[4, 7, 15, 21],
+        )
+        self.a1.estado_casillas = "COMPLETADO"
+        self.a1.modelo_casillas_version = "boxes-2026-v1"
+        self.a1.save(update_fields=["estado_casillas", "modelo_casillas_version"])
+        self.a2.estado_casillas = "COMPLETADO"
+        self.a2.modelo_casillas_version = "boxes-2026-v2"
+        self.a2.save(update_fields=["estado_casillas", "modelo_casillas_version"])
+
+        contexto = contexto_informe([self.a1, self.a2])
+        self.assertEqual(contexto["total_casillas"], 3)
+        self.assertEqual(
+            [(fila["imagen"], fila["analisis_id"], fila["cantidad"]) for fila in contexto["filas_casillas"]],
+            [(1, self.a1.pk, 2), (1, self.a1.pk, 0), (2, self.a2.pk, 1)],
+        )
+        self.assertEqual(contexto["filas_casillas"][0]["bbox"], "(10.0, 20.0) / (80.0, 100.0)")
+        self.assertEqual(contexto["filas_casillas"][0]["confianza"], "0.960")
+        self.assertEqual(
+            [item["modelo_casillas"] for item in contexto["imagenes"]],
+            ["boxes-2026-v1", "boxes-2026-v2"],
+        )
+        html = html_informe([self.a1, self.a2])
+        self.assertLess(html.index("Detalle de detecciones"), html.index("Casillas detectadas por imagen"))
+        self.assertLess(html.index("Casillas detectadas por imagen"), html.index("Método y alcance"))
+        for dato in ("boxes-2026-v1", "boxes-2026-v2", "BBox", "Partículas", "0.960", "Casilla 2"):
+            self.assertIn(dato, html)
+
+        self.auth(self.owner)
+        respuesta = self.client.get(dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf")
+        self.assertEqual(respuesta.status_code, 200)
+        texto = " ".join(pagina.extract_text() for pagina in PdfReader(io.BytesIO(respuesta.content)).pages)
+        for dato in ("Detalle de detecciones", "Casillas detectadas por imagen",
+                     "boxes-2026-v1", "boxes-2026-v2", "Casilla 2", "0.960"):
+            with self.subTest(dato=dato):
+                self.assertIn(dato, texto)
+        self.assertLess(texto.index("Detalle de detecciones"), texto.index("Casillas detectadas por imagen"))
+
+    def test_pdf_casillas_distingue_no_configurado_y_error_sin_inventar_cajas(self):
+        self.assertEqual(
+            contexto_informe([self.a1])["imagenes"][0]["estado_casillas"],
+            "No configurado",
+        )
+        self.a1.estado_casillas = "SIN_DETECCIONES"
+        self.a1.modelo_casillas_version = "boxes-sin-cajas"
+        self.a1.save(update_fields=["estado_casillas", "modelo_casillas_version"])
+        self.a2.estado_casillas = "ERROR"
+        self.a2.modelo_casillas_version = "boxes-no-disponible"
+        self.a2.save(update_fields=["estado_casillas", "modelo_casillas_version"])
+        contexto = contexto_informe([self.a1, self.a2])
+        self.assertEqual(contexto["filas_casillas"], [])
+        self.assertEqual(contexto["total_casillas"], 0)
+        self.assertEqual(
+            [imagen["estado_casillas"] for imagen in contexto["imagenes"]],
+            ["Sin detecciones", "Error auxiliar"],
+        )
+        html = html_informe([self.a1, self.a2])
+        self.assertIn("No se registraron casillas", html)
+        self.assertIn("boxes-no-disponible", html)
+        self.assertIn("boxes-sin-cajas", html)
+        self.assertIn("Sin detecciones", html)
+        self.assertIn("Error auxiliar", html)
+        self.assertNotIn("<td><strong>Casilla 1</strong>", html)
 
     def test_pdf_tabla_larga_conserva_ultima_deteccion_y_repite_cabecera(self):
         for i in range(32):

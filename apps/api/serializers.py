@@ -10,7 +10,7 @@ from rest_framework_simplejwt.serializers import (
     TokenObtainPairSerializer as SimpleJWTTokenObtainPairSerializer,
 )
 
-from .models import Analisis, Dataset, Entrenamiento, Muestra, Particula, Rol, Usuario
+from .models import Analisis, Casilla, Dataset, Entrenamiento, Muestra, Particula, Rol, Usuario
 from .services.entrenamiento import DatasetInvalidoError, inspeccionar_dataset
 
 
@@ -257,6 +257,7 @@ class DatasetAnalisisDetalleSerializer(DatasetAnalisisResumenSerializer):
 
 
 class ParticulaSerializer(serializers.ModelSerializer):
+    id_casilla = serializers.IntegerField(source="fk_casilla_id", read_only=True, allow_null=True)
     area_um2 = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.01")
     )
@@ -268,6 +269,7 @@ class ParticulaSerializer(serializers.ModelSerializer):
         model = Particula
         fields = (
             "id_particula",
+            "id_casilla",
             "area_um2",
             "perimetro_um",
             "circularidad",
@@ -289,6 +291,17 @@ class ParticulaSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class CasillaSerializer(serializers.ModelSerializer):
+    cantidad_particulas = serializers.IntegerField(source="particulas.count", read_only=True)
+
+    class Meta:
+        model = Casilla
+        fields = (
+            "id_casilla", "etiqueta", "bbox_xyxy", "confianza", "cantidad_particulas",
+        )
+        read_only_fields = fields
+
+
 class ResumenAnalisisSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     fibra = serializers.IntegerField()
@@ -301,6 +314,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
     id_dataset = serializers.IntegerField(source="fk_dataset_id", read_only=True, allow_null=True)
     total_particulas = serializers.IntegerField(source="particulas.count", read_only=True)
     particulas = ParticulaSerializer(many=True, read_only=True)
+    casillas = CasillaSerializer(many=True, read_only=True)
     resumen = serializers.SerializerMethodField()
     ruta_imagen_original = serializers.SerializerMethodField()
     ruta_imagen_segmentada = serializers.SerializerMethodField()
@@ -312,6 +326,8 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "id_dataset",
             "muestra",
             "modelo_version",
+            "modelo_casillas_version",
+            "estado_casillas",
             "id_tarea",
             "error_procesamiento",
             "fecha_inicio_procesamiento",
@@ -326,6 +342,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "total_particulas",
             "resumen",
             "particulas",
+            "casillas",
         )
         read_only_fields = fields
 
