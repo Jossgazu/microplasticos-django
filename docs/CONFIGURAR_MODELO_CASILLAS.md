@@ -83,9 +83,12 @@ del estado de clasificación de microplásticos.
   En el CSV estándar de nueve columnas, `Cantidad` conserva **1 por detección
   bruta**, para mantener compatible el formato solicitado al laboratorio.
 
-La regla se aplica a los análisis procesados con la nueva versión. Los
-análisis ya completados con un criterio anterior no se recalculan ni alteran
-automáticamente durante el despliegue.
+La regla se aplica en persistencia a los análisis procesados con la nueva
+versión. Al **consultar** análisis anteriores con casillas guardadas, la API,
+el reporte PDF y los CSV reevalúan las asociaciones según su geometría para
+dar un conteo uniforme y correcto sin volver a ejecutar los modelos. Este
+recálculo es **solo de lectura**: los vínculos históricos `fk_casilla` no se
+reescriben ni se borran las detecciones originales del modelo principal.
 
 ## Alcance de las pruebas
 

@@ -12,6 +12,7 @@ import hmac
 import math
 import re
 import threading
+from collections import Counter
 from pathlib import Path
 
 from django.conf import settings
@@ -259,6 +260,33 @@ def indice_casilla_particula(bbox_particula, casillas, segmentacion_xy=None):
         if fraccion_dentro >= 0.5 - 1e-9:
             candidatas.append((-fraccion_dentro, area, -confianza, indice))
     return min(candidatas)[3] if candidatas else None
+
+
+def asociaciones_casillas_vigentes(particulas, casillas):
+    """Revalida las asociaciones al leer, sin reescribir datos históricos.
+
+    Los análisis guardados antes de la regla del 50 % pueden contener enlaces
+    creados por la posición del centro o por cualquier solapamiento. La API,
+    el PDF y el CSV deben usar el criterio actual incluso en esos informes.
+    El total de detecciones del modelo principal permanece intacto.
+    """
+    cajas = [{
+        'indice': casilla.indice,
+        'bbox_xyxy': casilla.bbox_xyxy,
+        'confianza': casilla.confianza,
+    } for casilla in casillas]
+    ids_por_indice = {casilla.indice: casilla.pk for casilla in casillas}
+    asignaciones = {}
+    conteos = Counter()
+    for particula in particulas:
+        indice = indice_casilla_particula(
+            particula.bbox_xyxy, cajas, particula.segmentacion_xy,
+        )
+        casilla_id = ids_por_indice.get(indice)
+        asignaciones[particula.pk] = casilla_id
+        if casilla_id is not None:
+            conteos[casilla_id] += 1
+    return asignaciones, conteos
 
 
 servicio_casillas = ServicioCasillas()

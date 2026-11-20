@@ -229,10 +229,11 @@
   <p class="reading-note">Trazabilidad del segundo detector por análisis. Las etiquetas «Casilla 1», «Casilla 2», etc. son ordinales calculados por imagen y no identifican posiciones físicas de la cuadrícula. Las cajas se expresan en píxeles de la imagen original.</p>
   <table class="auxiliary-table" repeat="1">
     <thead><tr>
-      <th width="18%">Imagen / análisis</th>
-      <th width="31%">Modelo auxiliar</th>
-      <th width="30%">Estado del detector</th>
-      <th width="21%">Casillas</th>
+      <th width="19%">Imagen / análisis</th>
+      <th width="27%">Modelo auxiliar</th>
+      <th width="27%">Estado del detector</th>
+      <th width="12%">Casillas</th>
+      <th width="15%">Contadas</th>
     </tr></thead>
     <tbody>
     {% for imagen in imagenes %}
@@ -241,6 +242,7 @@
         <td>{{ imagen.modelo_casillas }}</td>
         <td>{{ imagen.estado_casillas }}</td>
         <td>{{ imagen.total_casillas }}</td>
+        <td>{{ imagen.contadas_en_casillas }}</td>
       </tr>
     {% endfor %}
     </tbody>

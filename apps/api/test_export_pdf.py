@@ -269,6 +269,9 @@ class ExportacionPdfTests(TestCase):
         contexto = contexto_informe([self.a1, self.a2])
         self.assertEqual(contexto["total_casillas"], 3)
         self.assertEqual(
+            [imagen["contadas_en_casillas"] for imagen in contexto["imagenes"]], [2, 1],
+        )
+        self.assertEqual(
             [(fila["imagen"], fila["analisis_id"], fila["cantidad"]) for fila in contexto["filas_casillas"]],
             [(1, self.a1.pk, 2), (1, self.a1.pk, 0), (2, self.a2.pk, 1)],
         )
@@ -279,6 +282,7 @@ class ExportacionPdfTests(TestCase):
             ["boxes-2026-v1", "boxes-2026-v2"],
         )
         html = html_informe([self.a1, self.a2])
+        self.assertIn("Contadas", html)
         self.assertLess(html.index("Detalle de detecciones"), html.index("Casillas detectadas por imagen"))
         self.assertLess(html.index("Casillas detectadas por imagen"), html.index("Método y alcance"))
         for dato in ("boxes-2026-v1", "boxes-2026-v2", "BBox", "Partículas", "0.960", "Casilla 2"):

@@ -33,7 +33,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Dataset, Entrenamiento, Muestra, Particula, Usuario
+from .models import Analisis, Casilla, Dataset, Entrenamiento, Muestra, Particula, Usuario
 from .permissions import EsAdministrador
 from .serializers import (
     AnalisisCreateSerializer,
@@ -56,6 +56,7 @@ from .serializers import (
     UsuarioSerializer,
 )
 from .services.analisis import ejecutar_analisis
+from .services.casillas import asociaciones_casillas_vigentes
 from .services.datasets_analisis import (
     ESTADOS_DATASET,
     DatasetAnalisisEnProcesoError,
@@ -1225,12 +1226,8 @@ class ResultadosExportarView(StandardAPIView):
             Particula.objects.all()
             .select_related("fk_analisis", "fk_analisis__fk_muestra")
         )
-        # El CSV de nueve columnas conserva también su consulta original:
-        # las relaciones y el agregado de casillas sólo se piden al exportarlas.
-        if formato != "laboratorio":
-            particulas = particulas.select_related("fk_casilla").annotate(
-                particulas_en_casilla=Count("fk_casilla__particulas")
-            )
+        # Las relaciones de casillas se revalidan por geometría al exportar:
+        # un FK histórico anterior al umbral 50 % no significa que cuente.
         particulas = particulas.order_by("fk_analisis_id", "id_particula")
         if not puede_consultar_analisis_ajeno(request.user):
             particulas = particulas.filter(fk_analisis__fk_usuario=request.user)
@@ -1336,9 +1333,26 @@ class ResultadosExportarView(StandardAPIView):
         columnas[0] = "\ufeff" + columnas[0]
         yield writer.writerow(columnas)
 
+        ultimo_analisis_id = None
+        asignaciones = {}
+        conteos = {}
+        etiquetas = {}
         for particula in particulas.iterator():
             analisis = particula.fk_analisis
             muestra = analisis.fk_muestra
+            casilla_id = None
+            if formato != "laboratorio":
+                if analisis.pk != ultimo_analisis_id:
+                    casillas = list(Casilla.objects.filter(fk_analisis_id=analisis.pk))
+                    todas_particulas = list(Particula.objects.filter(
+                        fk_analisis_id=analisis.pk,
+                    ).only('id_particula', 'bbox_xyxy', 'segmentacion_xy'))
+                    asignaciones, conteos = asociaciones_casillas_vigentes(
+                        todas_particulas, casillas,
+                    )
+                    etiquetas = {casilla.pk: casilla.etiqueta for casilla in casillas}
+                    ultimo_analisis_id = analisis.pk
+                casilla_id = asignaciones.get(particula.pk)
             if formato in ("laboratorio", "casillas"):
                 linea, cuadrado = self._linea_cuadrado(analisis.nombre_archivo_original)
                 altura, diametro = self._dimensiones_caja(particula)
@@ -1346,7 +1360,7 @@ class ResultadosExportarView(StandardAPIView):
                 # Formato casillas: 0 sin casilla válida (no entra en recuentos
                 # con la regla de >=50 % de superficie dentro de una casilla).
                 # Sin medición de profundidad no existe volumen en cm³ fiable.
-                cantidad = 0 if formato == "casillas" and not particula.fk_casilla_id else 1
+                cantidad = 0 if formato == "casillas" and casilla_id is None else 1
                 fila = [
                     linea, cuadrado, cantidad,
                     particula.clase_n4, particula.clase_n3,
@@ -1357,8 +1371,8 @@ class ResultadosExportarView(StandardAPIView):
                 ]
                 if formato == "casillas":
                     fila.extend([
-                        particula.fk_casilla.etiqueta if particula.fk_casilla_id else "",
-                        particula.particulas_en_casilla if particula.fk_casilla_id else "",
+                        etiquetas[casilla_id] if casilla_id is not None else "",
+                        conteos[casilla_id] if casilla_id is not None else "",
                     ])
                 yield writer.writerow(fila)
                 continue
@@ -1390,9 +1404,9 @@ class ResultadosExportarView(StandardAPIView):
                     json.dumps(particula.color_rgb) if particula.color_rgb is not None else "",
                     particula.fuente_color,
                     particula.escala_um_por_pixel if particula.escala_um_por_pixel is not None else "",
-                    particula.fk_casilla_id or "",
-                    particula.fk_casilla.etiqueta if particula.fk_casilla_id else "",
-                    particula.particulas_en_casilla if particula.fk_casilla_id else "",
+                    casilla_id or "",
+                    etiquetas[casilla_id] if casilla_id is not None else "",
+                    conteos[casilla_id] if casilla_id is not None else "",
                 ]
             )
 

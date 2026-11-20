@@ -14,6 +14,8 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .casillas import asociaciones_casillas_vigentes
+
 
 def _numero(valor, decimales=1):
     if valor is None:
@@ -127,10 +129,7 @@ def contexto_informe(analisis):
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
         casillas = list(item.casillas.all())
-        conteos_casillas = Counter(
-            particula.fk_casilla_id for particula in particulas
-            if particula.fk_casilla_id is not None
-        )
+        _, conteos_casillas = asociaciones_casillas_vigentes(particulas, casillas)
         for casilla in sorted(casillas, key=lambda casilla: (casilla.indice, casilla.pk)):
             filas_casillas.append({
                 "id": casilla.pk,
@@ -150,6 +149,7 @@ def contexto_informe(analisis):
             "modelo_casillas": item.modelo_casillas_version or "No configurado",
             "estado_casillas": _estado_casillas(item.estado_casillas),
             "total_casillas": len(casillas),
+            "contadas_en_casillas": sum(conteos_casillas.values()),
             "canal": item.canal_led,
             "estado": item.estado.replace("_", " ").capitalize(),
             "fecha": _fecha(item.fecha_analisis, hora=True),

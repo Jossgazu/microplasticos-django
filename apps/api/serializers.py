@@ -11,6 +11,7 @@ from rest_framework_simplejwt.serializers import (
 )
 
 from .models import Analisis, Casilla, Dataset, Entrenamiento, Muestra, Particula, Rol, Usuario
+from .services.casillas import asociaciones_casillas_vigentes
 from .services.entrenamiento import DatasetInvalidoError, inspeccionar_dataset
 
 
@@ -377,6 +378,22 @@ class AnalisisSerializer(serializers.ModelSerializer):
             if total
             else 0.0,
         }
+
+    def to_representation(self, instance):
+        """Muestra asociaciones vigentes, incluso en análisis anteriores al 50 %.
+
+        No se modifica el FK persistido: la revisión es solo de lectura y la
+        cantidad bruta de partículas conserva la salida íntegra de YOLO.
+        """
+        resultado = super().to_representation(instance)
+        particulas = list(instance.particulas.all())
+        casillas = list(instance.casillas.all())
+        asignaciones, conteos = asociaciones_casillas_vigentes(particulas, casillas)
+        for fila in resultado["particulas"]:
+            fila["id_casilla"] = asignaciones.get(fila["id_particula"])
+        for fila in resultado["casillas"]:
+            fila["cantidad_particulas"] = conteos[fila["id_casilla"]]
+        return resultado
 
 
 class AnalisisCreateSerializer(serializers.ModelSerializer):

@@ -17,6 +17,7 @@ from .services.casillas import (
     ServicioCasillas,
     indice_casilla_particula,
 )
+from .services.reportes_pdf import contexto_informe
 from .tests import APIBaseTestCase
 
 
@@ -343,6 +344,62 @@ class IntegracionCasillasTests(APIBaseTestCase):
                 delimiter=';',
             ))
             self.assertEqual([fila['Cantidad'] for fila in filas], ['1', '1', '1', '0', '0', '0'])
+
+    def test_reporte_historico_revalida_sin_alterar_las_particulas_guardadas(self):
+        """Una asociación persistida con el criterio antiguo no debe contar."""
+        import csv
+        import io
+
+        self.client.force_authenticate(user=self.usuario)
+        with tempfile.TemporaryDirectory() as medio, override_settings(MEDIA_ROOT=medio):
+            analisis = self._analisis()
+            resultado = self._principal()
+            resultado['detecciones'] = [
+                dict(resultado['detecciones'][0], bbox_xyxy=[10, 10, 20, 20]),
+                dict(resultado['detecciones'][1], bbox_xyxy=[35, 10, 55, 20]),
+            ]
+            with patch('apps.api.services.analisis.servicio_yolo.analizar', return_value=resultado), patch(
+                'apps.api.services.analisis.servicio_casillas.analizar', return_value=self._auxiliar(),
+            ):
+                ejecutar_analisis(analisis)
+            casilla = analisis.casillas.get(indice=1)
+            fuera = analisis.particulas.order_by('id_particula').last()
+            self.assertIsNone(fuera.fk_casilla_id)
+            # Simula análisis completado antes de activar la nueva regla:
+            # el algoritmo antiguo asociaba también el solape inferior a 50 %.
+            fuera.fk_casilla = casilla
+            fuera.save(update_fields=['fk_casilla'])
+
+            respuesta = self.client.get(f'/api/v1/analisis/{analisis.pk}/')
+            self.assertEqual(respuesta.status_code, 200)
+            detalle = respuesta.data['results']
+            self.assertEqual(detalle['total_particulas'], 2)  # Total YOLO intacto.
+            self.assertEqual(detalle['casillas'][0]['cantidad_particulas'], 1)
+            self.assertEqual([p['id_casilla'] for p in detalle['particulas']], [casilla.pk, None])
+
+            for formato, cantidades, casillas_esperadas in (
+                ('casillas', ['1', '0'], ['Casilla 1', '']),
+                ('laboratorio', ['1', '1'], None),
+            ):
+                exportado = self.client.get('/api/v1/resultados/exportar/', {
+                    'analisis': analisis.pk, 'formato': formato,
+                })
+                filas = list(csv.DictReader(io.StringIO(
+                    b''.join(exportado.streaming_content).decode('utf-8-sig'),
+                ), delimiter=';'))
+                self.assertEqual([fila['Cantidad'] for fila in filas], cantidades)
+                if casillas_esperadas is not None:
+                    self.assertEqual(
+                        [fila['Casilla detectada'] for fila in filas], casillas_esperadas,
+                    )
+                    self.assertEqual([fila['Partículas en casilla'] for fila in filas], ['1', ''])
+
+            contexto = contexto_informe([analisis])
+            self.assertEqual(contexto['filas_casillas'][0]['cantidad'], 1)
+            # Es una corrección de consulta, no una modificación de datos ni
+            # el reprocesamiento de imágenes originales en producción.
+            fuera.refresh_from_db()
+            self.assertEqual(fuera.fk_casilla_id, casilla.pk)
 
     @override_settings(BOXES_MODEL_ENABLED=True, BOXES_MODEL_VERSION='aux-v1')
     def test_error_auxiliar_conserva_todas_las_particulas_y_reporta_estado(self):
