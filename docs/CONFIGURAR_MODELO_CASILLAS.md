@@ -63,6 +63,30 @@ Las partículas que no quedan dentro de ninguna caja detectada se muestran
 como **Sin casilla**; una falla del detector auxiliar se registra por separado
 del estado de clasificación de microplásticos.
 
+## Regla del 50 % del cuerpo dentro de la casilla
+
+- **Se suma a una casilla únicamente cuando al menos el 50 % del área del cuerpo
+  de la partícula queda dentro de su caja detectada**. Exactamente 50 % cuenta.
+- Si **más de la mitad queda fuera**, la partícula no se suma a ninguna casilla
+  donde incumpla el umbral, aunque su centro geométrico esté dentro.
+- Si el modelo principal proporciona un contorno de segmentación válido, se
+  usa el área del polígono y su intersección con la casilla. Si solo produce
+  detección de cajas, se usa el área del bbox de la partícula como aproximación.
+- Cuando hay varias casillas que cumplen, se escoge la de mayor proporción
+  incluida; para empates se utiliza menor área de casilla, mayor confianza y
+  el índice estable.
+- Las partículas sin casilla quedan registradas como **Sin casilla** para
+  revisión y trazabilidad. **No forman parte de los conteos por casilla**;
+  permanecen visibles en las detecciones totales del modelo principal.
+- En `?formato=casillas`, la columna `Cantidad` vale **0** para una detección
+  no asignada, de forma que sumar esa columna no cuente partículas excluidas.
+  En el CSV estándar de nueve columnas, `Cantidad` conserva **1 por detección
+  bruta**, para mantener compatible el formato solicitado al laboratorio.
+
+La regla se aplica a los análisis procesados con la nueva versión. Los
+análisis ya completados con un criterio anterior no se recalculan ni alteran
+automáticamente durante el despliegue.
+
 ## Alcance de las pruebas
 
 Las pruebas automatizadas simulan las salidas del detector y verifican los

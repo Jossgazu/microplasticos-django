@@ -153,13 +153,72 @@ class ServicioCasillas:
         }
 
 
-def indice_casilla_particula(bbox_particula, casillas):
-    """Asocia por centro contenido o, alternativamente, por área de solape.
+def _area_poligono(vertices):
+    """Área 2D por fórmula del cordón; independiente del orden de vértices."""
+    return abs(sum(
+        x1 * y2 - x2 * y1
+        for (x1, y1), (x2, y2) in zip(vertices, vertices[1:] + vertices[:1])
+    )) / 2
 
-    Un centro dentro de varias casillas prioriza la casilla más pequeña y la
-    mayor confianza. Si el centro queda fuera pero la caja cruza una casilla,
-    usa el mayor porcentaje de intersección con la partícula. Un empate se
-    resuelve por área, confianza e índice. Sin solape, devuelve None.
+
+def _recortar_poligono_caja(vertices, caja):
+    """Sutherland–Hodgman: recorta el contorno contra el bbox de una casilla."""
+    izquierda, arriba, derecha, abajo = caja
+    resultado = vertices
+    # Cada borde se expresa con una prueba de pertenencia y su intersección.
+    for eje, limite, mayor in (
+        (0, izquierda, True), (0, derecha, False),
+        (1, arriba, True), (1, abajo, False),
+    ):
+        entrada = resultado
+        if not entrada:
+            return []
+        resultado = []
+
+        def dentro(punto):
+            return punto[eje] >= limite if mayor else punto[eje] <= limite
+
+        def cruce(origen, destino):
+            delta = destino[eje] - origen[eje]
+            factor = (limite - origen[eje]) / delta
+            return (
+                origen[0] + factor * (destino[0] - origen[0]),
+                origen[1] + factor * (destino[1] - origen[1]),
+            )
+
+        anterior = entrada[-1]
+        estaba_dentro = dentro(anterior)
+        for actual in entrada:
+            ahora_dentro = dentro(actual)
+            if estaba_dentro != ahora_dentro:
+                resultado.append(cruce(anterior, actual))
+            if ahora_dentro:
+                resultado.append(actual)
+            anterior, estaba_dentro = actual, ahora_dentro
+    return resultado
+
+
+def _poligono_valido(segmentacion_xy):
+    """Conserva el contorno segmentado cuando es usable, o usa el bbox como respaldo."""
+    if not isinstance(segmentacion_xy, (list, tuple)) or len(segmentacion_xy) < 3:
+        return None
+    try:
+        vertices = [(float(x), float(y)) for x, y in segmentacion_xy]
+    except (ValueError, TypeError):
+        return None
+    if not all(math.isfinite(coordenada) for punto in vertices for coordenada in punto):
+        return None
+    return vertices if _area_poligono(vertices) > 0 else None
+
+
+def indice_casilla_particula(bbox_particula, casillas, segmentacion_xy=None):
+    """Cuenta una partícula en una casilla sólo si >=50 % de su cuerpo cae dentro.
+
+    Usa área de la segmentación si hay contorno válido, y en caso contrario
+    área del bbox de partícula. No basta con que el centro caiga dentro:
+    si más de la mitad está fuera, NO se asigna ni cuenta en esa casilla.
+    En solapes entre casillas, escoge mayor porcentaje interior; empata por
+    menor área de casilla, mayor confianza e índice estable.
     """
     if not isinstance(bbox_particula, (list, tuple)) or len(bbox_particula) != 4:
         return None
@@ -169,23 +228,37 @@ def indice_casilla_particula(bbox_particula, casillas):
         return None
     if not all(math.isfinite(v) for v in (x1, y1, x2, y2)) or x2 <= x1 or y2 <= y1:
         return None
-    centro_x, centro_y = (x1 + x2) / 2, (y1 + y2) / 2
+    area_particula = (x2 - x1) * (y2 - y1)
+    vertices = _poligono_valido(segmentacion_xy)
+    if vertices is not None:
+        area_particula = _area_poligono(vertices)
     candidatas = []
-    solapadas = []
     for casilla in casillas:
-        izquierda, arriba, derecha, abajo = casilla['bbox_xyxy']
+        try:
+            izquierda, arriba, derecha, abajo = (float(v) for v in casilla['bbox_xyxy'])
+            confianza = float(casilla['confianza'])
+            indice = int(casilla['indice'])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not all(math.isfinite(v) for v in (izquierda, arriba, derecha, abajo, confianza)):
+            continue
+        if derecha <= izquierda or abajo <= arriba:
+            continue
         area = (derecha - izquierda) * (abajo - arriba)
-        if izquierda <= centro_x <= derecha and arriba <= centro_y <= abajo:
-            candidatas.append((area, -casilla['confianza'], casilla['indice']))
-        interseccion = (
-            max(0, min(x2, derecha) - max(x1, izquierda))
-            * max(0, min(y2, abajo) - max(y1, arriba))
-        )
-        if interseccion > 0:
-            solapadas.append((-interseccion, area, -casilla['confianza'], casilla['indice']))
-    if candidatas:
-        return min(candidatas)[2]
-    return min(solapadas)[3] if solapadas else None
+        if vertices is not None:
+            interseccion = _area_poligono(_recortar_poligono_caja(
+                vertices, (izquierda, arriba, derecha, abajo),
+            ))
+        else:
+            interseccion = (
+                max(0, min(x2, derecha) - max(x1, izquierda))
+                * max(0, min(y2, abajo) - max(y1, arriba))
+            )
+        fraccion_dentro = interseccion / area_particula
+        # Exactamente el 50 % cuenta. Tolerancia pequeña por precisión decimal.
+        if fraccion_dentro >= 0.5 - 1e-9:
+            candidatas.append((-fraccion_dentro, area, -confianza, indice))
+    return min(candidatas)[3] if candidatas else None
 
 
 servicio_casillas = ServicioCasillas()

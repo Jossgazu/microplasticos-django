@@ -146,6 +146,58 @@ class ServicioCasillasTests(SimpleTestCase):
         self.assertIsNone(indice_casilla_particula([60, 60, 70, 70], cajas))
         self.assertIsNone(indice_casilla_particula(None, cajas))
 
+    def test_umbral_mitad_del_cuerpo_bbox_con_centro_dentro_o_fuera(self):
+        cajas = [
+            {'indice': 1, 'bbox_xyxy': [0, 0, 50, 50], 'confianza': 0.9},
+        ]
+        # Mitad exacta se contabiliza aunque el centro esté sobre el borde.
+        self.assertEqual(indice_casilla_particula([40, 10, 60, 30], cajas), 1)
+        # 9 de 20 unidades de ancho: 45 % dentro; se excluye de la casilla.
+        self.assertIsNone(indice_casilla_particula([41, 10, 61, 30], cajas))
+        # El centro cae en el borde (50, 50), pero sólo el 25 % del bbox entra.
+        self.assertIsNone(indice_casilla_particula([0, 40, 100, 60], cajas))
+        self.assertEqual(indice_casilla_particula([10, 10, 25, 25], cajas), 1)
+
+    def test_umbral_mitad_del_cuerpo_usa_mascara_en_lugar_de_bbox(self):
+        cajas = [{'indice': 1, 'bbox_xyxy': [0, 0, 50, 100], 'confianza': 0.9}]
+        bbox = [0, 0, 100, 100]  # Bbox tiene 50 % dentro.
+        # Con máscara, el cuerpo real está TOTALMENTE fuera: no cuenta.
+        mascara_fuera = [[60, 10], [90, 10], [90, 90], [60, 90]]
+        self.assertIsNone(indice_casilla_particula(bbox, cajas, mascara_fuera))
+        # Con máscara, el cuerpo real queda totalmente dentro: sí cuenta.
+        mascara_dentro = [[10, 10], [40, 10], [40, 90], [10, 90]]
+        self.assertEqual(indice_casilla_particula(bbox, cajas, mascara_dentro), 1)
+        # Precisamente 50 % de la máscara cae dentro y se cuenta.
+        mascara_mitad = [[40, 10], [60, 10], [60, 30], [40, 30]]
+        self.assertEqual(indice_casilla_particula(bbox, cajas, mascara_mitad), 1)
+        # 45 % de la máscara entra: no cuenta pese a que el bbox sí.
+        mascara_menos = [[41, 10], [61, 10], [61, 30], [41, 30]]
+        self.assertIsNone(indice_casilla_particula(bbox, cajas, mascara_menos))
+
+    def test_en_varias_casillas_solo_compite_la_que_contiene_al_menos_mitad(self):
+        cajas = [
+            {'indice': 1, 'bbox_xyxy': [0, 0, 30, 100], 'confianza': 0.99},
+            {'indice': 2, 'bbox_xyxy': [20, 0, 100, 100], 'confianza': 0.7},
+        ]
+        # El bbox [10,90] tiene 25 % dentro de casilla 1, 87.5 % dentro de 2.
+        self.assertEqual(indice_casilla_particula([10, 10, 90, 20], cajas), 2)
+        # Dos casillas con mitades exactas: desempate estable por área/confianza.
+        otras = [
+            {'indice': 5, 'bbox_xyxy': [0, 0, 50, 100], 'confianza': 0.85},
+            {'indice': 3, 'bbox_xyxy': [50, 0, 100, 100], 'confianza': 0.95},
+        ]
+        self.assertEqual(indice_casilla_particula([0, 0, 100, 100], otras), 3)
+
+    def test_contorno_invalido_usa_bbox_y_no_admite_casillas_corruptas(self):
+        cajas = [
+            {'indice': 1, 'bbox_xyxy': [0, 0, 50, 50], 'confianza': 0.95},
+            {'indice': 2, 'bbox_xyxy': [float('nan'), 0, 10, 10], 'confianza': 0.8},
+        ]
+        self.assertEqual(indice_casilla_particula(
+            [20, 20, 40, 40], cajas, [[float('nan'), 10], [20, 20], [40, 40]],
+        ), 1)
+        self.assertIsNone(indice_casilla_particula([60, 60, 70, 70], cajas))
+
 
 class IntegracionCasillasTests(APIBaseTestCase):
     def _analisis(self):
@@ -254,6 +306,43 @@ class IntegracionCasillasTests(APIBaseTestCase):
             self.assertEqual(
                 [f['Partículas en casilla'] for f in filas], ['2', '2', '1', ''],
             )
+            self.assertEqual([f['Cantidad'] for f in filas], ['1', '1', '1', '0'])
+
+    def test_excluye_de_conteo_por_casilla_particulas_con_mas_de_mitad_fuera(self):
+        self.client.force_authenticate(user=self.usuario)
+        with tempfile.TemporaryDirectory() as medio, override_settings(MEDIA_ROOT=medio):
+            analisis = self._analisis()
+            resultado = self._principal()
+            # 30 % dentro de casilla 1; el centro queda fuera.
+            parcial = dict(resultado['detecciones'][0], bbox_xyxy=[28, 5, 68, 15])
+            # Caja delimitadora 50 % dentro, pero máscara sólo 20 % dentro.
+            mascara = dict(resultado['detecciones'][0], bbox_xyxy=[0, 0, 80, 80],
+                           segmentacion_xy=[[36, 10], [56, 10], [56, 20], [36, 20]])
+            resultado['detecciones'].extend([parcial, mascara])
+            with patch('apps.api.services.analisis.servicio_yolo.analizar', return_value=resultado), patch(
+                'apps.api.services.analisis.servicio_casillas.analizar', return_value=self._auxiliar(),
+            ):
+                ejecutar_analisis(analisis)
+            analisis.refresh_from_db()
+            self.assertEqual(analisis.estado, 'COMPLETADO')
+            self.assertEqual(analisis.particulas.count(), 6)  # Se conserva trazabilidad global.
+            self.assertEqual(analisis.particulas.filter(fk_casilla__isnull=True).count(), 3)
+            self.assertEqual(analisis.casillas.get(indice=1).particulas.count(), 2)
+            self.assertEqual(analisis.casillas.get(indice=2).particulas.count(), 1)
+
+            detalle = self.client.get(f'/api/v1/analisis/{analisis.pk}/').data['results']
+            self.assertEqual([c['cantidad_particulas'] for c in detalle['casillas']], [2, 1])
+            self.assertEqual([p['id_casilla'] for p in detalle['particulas']][-2:], [None, None])
+            import csv
+            import io
+            respuesta = self.client.get('/api/v1/resultados/exportar/', {
+                'analisis': analisis.pk, 'formato': 'casillas',
+            })
+            filas = list(csv.DictReader(
+                io.StringIO(b''.join(respuesta.streaming_content).decode('utf-8-sig')),
+                delimiter=';',
+            ))
+            self.assertEqual([fila['Cantidad'] for fila in filas], ['1', '1', '1', '0', '0', '0'])
 
     @override_settings(BOXES_MODEL_ENABLED=True, BOXES_MODEL_VERSION='aux-v1')
     def test_error_auxiliar_conserva_todas_las_particulas_y_reporta_estado(self):

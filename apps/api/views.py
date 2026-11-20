@@ -1342,10 +1342,13 @@ class ResultadosExportarView(StandardAPIView):
             if formato in ("laboratorio", "casillas"):
                 linea, cuadrado = self._linea_cuadrado(analisis.nombre_archivo_original)
                 altura, diametro = self._dimensiones_caja(particula)
-                # Cantidad es 1 por detección; sin medición de profundidad no
-                # existe volumen físico justificable en cm³ para exportar.
+                # Formato laboratorio: 1 por detección (registro bruto).
+                # Formato casillas: 0 sin casilla válida (no entra en recuentos
+                # con la regla de >=50 % de superficie dentro de una casilla).
+                # Sin medición de profundidad no existe volumen en cm³ fiable.
+                cantidad = 0 if formato == "casillas" and not particula.fk_casilla_id else 1
                 fila = [
-                    linea, cuadrado, 1,
+                    linea, cuadrado, cantidad,
                     particula.clase_n4, particula.clase_n3,
                     f"{altura:.3f}" if altura != "" else "",
                     f"{diametro:.3f}" if diametro != "" else "",

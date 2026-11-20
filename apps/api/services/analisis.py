@@ -87,7 +87,9 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
             )
             casillas_por_indice[casilla.indice] = casilla
         for particula in particulas:
-            indice = indice_casilla_particula(particula.bbox_xyxy, casillas_detectadas)
+            indice = indice_casilla_particula(
+                particula.bbox_xyxy, casillas_detectadas, particula.segmentacion_xy,
+            )
             particula.fk_casilla = casillas_por_indice.get(indice)
         Particula.objects.bulk_create(particulas)
         actual.ruta_imagen_segmentada.save(
