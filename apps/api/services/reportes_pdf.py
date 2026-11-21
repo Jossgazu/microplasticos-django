@@ -15,6 +15,7 @@ from django.utils import timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .casillas import asociaciones_casillas_vigentes
+from .identificacion_cuadricula import codigo_cuadricula_archivo
 
 
 def _numero(valor, decimales=1):
@@ -63,17 +64,37 @@ def _miniatura(analisis):
 
 
 def _longitud_caja(particula):
+    dimensiones = _dimensiones_caja(particula)
+    return dimensiones[0] if dimensiones else None
+
+
+def _dimensiones_caja(particula):
     caja = particula.bbox_xyxy
     escala = particula.escala_um_por_pixel
-    if not isinstance(caja, list) or len(caja) != 4 or escala is None:
+    if not isinstance(caja, (list, tuple)) or len(caja) != 4 or escala is None:
         return None
     try:
         x1, y1, x2, y2 = [float(numero) for numero in caja]
-        if x2 <= x1 or y2 <= y1 or float(escala) <= 0:
+        factor = float(escala)
+        if not all(map(math.isfinite, (x1, y1, x2, y2, factor))) or x2 <= x1 or y2 <= y1 or factor <= 0:
             return None
-        return max(x2 - x1, y2 - y1) * float(escala)
+        return max(x2 - x1, y2 - y1) * factor, min(x2 - x1, y2 - y1) * factor
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def _diametro_equivalente_2d(particula):
+    """Diámetro del círculo de área 2D equivalente, solo con máscara y escala."""
+    if not particula.segmentacion_xy or particula.escala_um_por_pixel is None:
+        return None
+    try:
+        area = float(particula.area_um2)
+        escala = float(particula.escala_um_por_pixel)
+        if all(map(math.isfinite, (area, escala))) and area > 0 and escala > 0:
+            return 2 * math.sqrt(area / math.pi)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
 
 
 def _color(particula):
@@ -117,6 +138,7 @@ def contexto_informe(analisis):
     imagenes = []
     filas = []
     filas_casillas = []
+    filas_particulas_casillas = []
     formas = Counter()
     confianzas = []
     areas = []
@@ -129,11 +151,15 @@ def contexto_informe(analisis):
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
         casillas = list(item.casillas.all())
-        _, conteos_casillas = asociaciones_casillas_vigentes(particulas, casillas)
+        asignaciones, conteos_casillas = asociaciones_casillas_vigentes(particulas, casillas)
+        linea_fisica, cuadrante_fisico = codigo_cuadricula_archivo(item.nombre_archivo_original)
+        codigo_fisico = f"{linea_fisica} / {cuadrante_fisico}" if linea_fisica and cuadrante_fisico else "No registrado"
+        por_id_casilla = {casilla.pk: casilla for casilla in casillas}
         for casilla in sorted(casillas, key=lambda casilla: (casilla.indice, casilla.pk)):
             filas_casillas.append({
                 "id": casilla.pk,
                 "etiqueta": casilla.etiqueta,
+                "cuadrante_fisico": codigo_fisico,
                 "imagen": indice,
                 "analisis_id": item.pk,
                 "bbox": _bbox_casilla(casilla.bbox_xyxy),
@@ -154,6 +180,7 @@ def contexto_informe(analisis):
             "estado": item.estado.replace("_", " ").capitalize(),
             "fecha": _fecha(item.fecha_analisis, hora=True),
             "total": len(particulas),
+            "cuadrante_fisico": codigo_fisico,
             "vista": _miniatura(item),
         })
         for particula in particulas:
@@ -182,6 +209,21 @@ def contexto_informe(analisis):
                 "confianza_baja": confianza is not None and confianza < 0.4,
                 "origen_area": "Máscara" if particula.segmentacion_xy else "Caja",
             })
+            id_casilla = asignaciones.get(particula.pk)
+            if id_casilla is not None and id_casilla in por_id_casilla:
+                dimensiones = _dimensiones_caja(particula)
+                filas_particulas_casillas.append({
+                    "id": particula.pk,
+                    "imagen": indice,
+                    "casilla": por_id_casilla[id_casilla].etiqueta,
+                    "cuadrante_fisico": codigo_fisico,
+                    "forma": forma,
+                    "color": (particula.clase_n3 or "No determinado").replace("_", " ").capitalize(),
+                    "longitud": _numero(dimensiones[0]) if dimensiones else "—",
+                    "ancho": _numero(dimensiones[1]) if dimensiones else "—",
+                    "diametro_equivalente_2d": _numero(_diametro_equivalente_2d(particula)),
+                    "volumen_estimado": "—",  # Ausencia de hipótesis geométrica validada por muestra.
+                })
 
     total = len(filas)
     distribucion = [
@@ -216,6 +258,7 @@ def contexto_informe(analisis):
         "imagenes": imagenes,
         "filas": filas,
         "filas_casillas": filas_casillas,
+        "filas_particulas_casillas": filas_particulas_casillas,
         "total_casillas": len(filas_casillas),
         "distribucion": distribucion,
         "total_imagenes": len(imagenes),

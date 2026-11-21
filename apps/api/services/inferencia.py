@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 from django.conf import settings
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from .clases_yolo import clase_forma_yolo
 
@@ -90,14 +90,16 @@ class ServicioYOLO:
                 self._version = None
 
     @staticmethod
-    def _nombre_color(rgb: list[int]) -> str:
-        """Clasificación aproximada del RGB medido, sin confundirlo con el color YOLO."""
+    def _nombre_color(rgb: list[int] | None) -> str:
+        """Categoría visual determinista; no representa composición química."""
+        if rgb is None:
+            return "INDETERMINADO"
         rojo, verde, azul = rgb
         maximo, minimo = max(rgb), min(rgb)
 
-        if maximo - minimo < 24:
-            if maximo < 60:
-                return "NEGRO"
+        if maximo < 45:
+            return "NEGRO"
+        if maximo - minimo < 24 or (maximo - minimo) / maximo < 0.12:
             if minimo > 195:
                 return "BLANCO"
             return "GRIS"
@@ -116,14 +118,50 @@ class ServicioYOLO:
         return "MAGENTA"
 
     @staticmethod
-    def _color_dominante(imagen: Image.Image, caja: list[float]) -> tuple[str, list[int]]:
-        x1, y1, x2, y2 = (round(valor) for valor in caja)
-        recorte = imagen.crop((x1, y1, x2, y2)).convert("RGB")
-        if recorte.width == 0 or recorte.height == 0:
+    def _rgb_representativo(
+        pixeles: np.ndarray, *, cobertura_minima: float = 0.55
+    ) -> list[int] | None:
+        """Mediana robusta; se abstiene si no domina un tono real.
+
+        La mediana por canal resiste puntos de brillo/sombra minoritarios.
+        Comprobar los píxeles próximos a ella evita crear un RGB intermedio
+        artificial cuando hay dos colores distintos de peso similar.
+        """
+        valores = np.asarray(pixeles).reshape(-1, 3)
+        if not len(valores):
+            return None
+        mediana = np.median(valores.astype(np.float32), axis=0)
+        distancias = np.max(np.abs(valores.astype(np.float32) - mediana), axis=1)
+        coincidentes = distancias <= 65
+        if float(np.mean(coincidentes)) < cobertura_minima:
+            return None
+        rgb = np.rint(np.median(valores[coincidentes], axis=0)).astype(int)
+        return rgb.clip(0, 255).tolist()
+
+    @staticmethod
+    def _color_dominante(
+        imagen: Image.Image, caja: list[float]
+    ) -> tuple[str, list[int] | None]:
+        """Muestrea el centro de la caja sin asumir que el fondo es partícula."""
+        if len(caja) != 4 or not all(math.isfinite(valor) for valor in caja):
+            return "INDETERMINADO", None
+        ancho_imagen, alto_imagen = imagen.size
+        x1 = max(0, min(ancho_imagen, math.floor(caja[0])))
+        y1 = max(0, min(alto_imagen, math.floor(caja[1])))
+        x2 = max(0, min(ancho_imagen, math.ceil(caja[2])))
+        y2 = max(0, min(alto_imagen, math.ceil(caja[3])))
+        if x2 <= x1 or y2 <= y1:
+            # Compatibilidad con llamadas históricas directas de caja vacía.
             return "INDETERMINADO", [0, 0, 0]
 
+        recorte = imagen.crop((x1, y1, x2, y2)).convert("RGB")
         recorte.thumbnail((64, 64))
-        rgb = [round(float(valor)) for valor in np.asarray(recorte).mean(axis=(0, 1))]
+        matriz = np.asarray(recorte)
+        alto, ancho = matriz.shape[:2]
+        # El borde de un bbox suele incluir fondo, sobre todo en fibras.
+        margen_x, margen_y = ancho // 4, alto // 4
+        centro = matriz[margen_y:alto - margen_y, margen_x:ancho - margen_x]
+        rgb = ServicioYOLO._rgb_representativo(centro, cobertura_minima=0.70)
         return ServicioYOLO._nombre_color(rgb), rgb
 
     @staticmethod
@@ -160,8 +198,17 @@ class ServicioYOLO:
         area_px = int(np.count_nonzero(pixeles_mascara))
         if area_px == 0:
             return None
-        imagen_rgb = np.asarray(imagen.crop((int(x0), int(y0), int(x1), int(y1))))
-        rgb = np.rint(imagen_rgb[pixeles_mascara].mean(axis=0)).astype(int).tolist()
+        imagen_rgb = np.asarray(imagen.crop((int(x0), int(y0), int(x1), int(y1))).convert("RGB"))
+        # En máscaras anchas se evita el píxel fronterizo, donde la óptica
+        # mezcla color de partícula y fondo. En fibras delgadas se conserva
+        # la máscara íntegra si la erosión elimina demasiado material.
+        mascara_interior = np.asarray(region.filter(ImageFilter.MinFilter(3))) > 0
+        pixeles_color = (
+            mascara_interior
+            if int(np.count_nonzero(mascara_interior)) >= max(4, math.ceil(area_px * 0.35))
+            else pixeles_mascara
+        )
+        rgb = ServicioYOLO._rgb_representativo(imagen_rgb[pixeles_color])
 
         cerrados = np.concatenate((vertices, vertices[:1]), axis=0)
         perimetro_px = float(np.hypot(*np.diff(cerrados, axis=0).T).sum())

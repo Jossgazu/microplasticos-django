@@ -70,6 +70,7 @@ from .services.datasets_analisis import (
 )
 from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
 from .services.historial import historial_en_cache, invalidar_historial
+from .services.identificacion_cuadricula import codigo_cuadricula_archivo
 from .services.inferencia import ModeloNoDisponibleError
 from .services.modelos import (
     activar_modelo,
@@ -1167,6 +1168,19 @@ class ResultadosExportarView(StandardAPIView):
     COLUMNAS_CASILLAS = COLUMNAS_LABORATORIO + (
         "Casilla detectada", "Partículas en casilla",
     )
+    # Exportación rica sin modificar el contrato histórico de nueve columnas.
+    # El cuadrante físico solo procede de un código explícito del nombre
+    # original de la imagen; no se deriva del orden de las casillas YOLO.
+    COLUMNAS_CIENTIFICO = (
+        "id_dataset", "codigo_muestra", "id_analisis", "nombre_imagen",
+        "id_particula", "estado_detector_casillas", "contada_en_casilla",
+        "id_casilla_yolo", "casilla_yolo_ordinal",
+        "linea_fisica_archivo", "cuadrante_fisico_archivo",
+        "forma", "color_categoria", "color_rgb", "fuente_color",
+        "area_um2", "longitud_caja_um", "ancho_caja_um",
+        "diametro_equivalente_2d_um", "volumen_estimado_cm3",
+        "metodo_volumen", "escala_um_por_pixel",
+    )
 
     # Permanece disponible como ?formato=tecnico para consumidores previos.
     COLUMNAS = (
@@ -1211,15 +1225,15 @@ class ResultadosExportarView(StandardAPIView):
             OpenApiParameter("estado", str),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
-            OpenApiParameter("formato", str, description="laboratorio (9 columnas, por defecto), casillas o tecnico."),
+            OpenApiParameter("formato", str, description="laboratorio (9 columnas, por defecto), casillas, cientifico o tecnico."),
         ],
         responses={(200, "text/csv"): None, 400: None},
     )
     def get(self, request):
         formato = request.query_params.get("formato", "laboratorio").lower()
-        if formato not in ("laboratorio", "casillas", "tecnico"):
+        if formato not in ("laboratorio", "casillas", "cientifico", "tecnico"):
             return self.error(
-                "formato debe ser laboratorio, casillas o tecnico.",
+                "formato debe ser laboratorio, casillas, cientifico o tecnico.",
                 status=status.HTTP_400_BAD_REQUEST,
             )
         particulas = (
@@ -1292,11 +1306,7 @@ class ResultadosExportarView(StandardAPIView):
         Archivos renombrados a UUID o históricos sin nombre original no se
         asignan heurísticamente a una cuadrícula inexistente.
         """
-        stem = Path(nombre_archivo or "").stem.strip()
-        encontrado = re.match(r"^(L[A-Z])\s*[-_ ]?\s*(C\s*\d+)(?=$|[\s._(\-])", stem, re.IGNORECASE)
-        if not encontrado:
-            return "", ""
-        return encontrado.group(1).upper(), re.sub(r"\s+", "", encontrado.group(2)).upper()
+        return codigo_cuadricula_archivo(nombre_archivo)
 
     @staticmethod
     def _dimensiones_caja(particula):
@@ -1322,10 +1332,24 @@ class ResultadosExportarView(StandardAPIView):
             return "", ""
         return max(ancho, alto) * factor, min(ancho, alto) * factor
 
+    @staticmethod
+    def _diametro_equivalente_2d(particula):
+        """Diámetro de círculo con igual área de máscara, NO diámetro 3D."""
+        if not particula.segmentacion_xy or particula.escala_um_por_pixel is None:
+            return None
+        try:
+            area = float(particula.area_um2)
+            escala = float(particula.escala_um_por_pixel)
+        except (ValueError, TypeError, OverflowError):
+            return None
+        return 2 * math.sqrt(area / math.pi) if math.isfinite(area) and area > 0 and math.isfinite(escala) and escala > 0 else None
+
     def _filas(self, particulas, *, formato="laboratorio"):
         writer = csv.writer(Echo(), delimiter=";")
         if formato == "casillas":
             columnas = list(self.COLUMNAS_CASILLAS)
+        elif formato == "cientifico":
+            columnas = list(self.COLUMNAS_CIENTIFICO)
         elif formato == "laboratorio":
             columnas = list(self.COLUMNAS_LABORATORIO)
         else:
@@ -1337,6 +1361,8 @@ class ResultadosExportarView(StandardAPIView):
         asignaciones = {}
         conteos = {}
         etiquetas = {}
+        indices = {}
+        casillas_por_analisis = []
         for particula in particulas.iterator():
             analisis = particula.fk_analisis
             muestra = analisis.fk_muestra
@@ -1351,6 +1377,8 @@ class ResultadosExportarView(StandardAPIView):
                         todas_particulas, casillas,
                     )
                     etiquetas = {casilla.pk: casilla.etiqueta for casilla in casillas}
+                    indices = {casilla.pk: casilla.indice for casilla in casillas}
+                    casillas_por_analisis = casillas
                     ultimo_analisis_id = analisis.pk
                 casilla_id = asignaciones.get(particula.pk)
             if formato in ("laboratorio", "casillas"):
@@ -1375,6 +1403,31 @@ class ResultadosExportarView(StandardAPIView):
                         conteos[casilla_id] if casilla_id is not None else "",
                     ])
                 yield writer.writerow(fila)
+                continue
+            if formato == "cientifico":
+                linea, cuadrante = self._linea_cuadrado(analisis.nombre_archivo_original)
+                largo, ancho = self._dimensiones_caja(particula)
+                diametro = self._diametro_equivalente_2d(particula)
+                # SIN_DETECCIONES significa evaluación ejecutada sin casillas;
+                # NO_CONFIGURADO/ERROR no se interpretan como cero válido.
+                evaluado = bool(casillas_por_analisis) or analisis.estado_casillas == "SIN_DETECCIONES"
+                yield writer.writerow([
+                    analisis.fk_dataset_id or "", muestra.codigo,
+                    analisis.id_analisis, analisis.nombre_archivo_original or "",
+                    particula.id_particula, analisis.estado_casillas or "NO_CONFIGURADO",
+                    int(casilla_id is not None) if evaluado else "",
+                    casilla_id or "", indices.get(casilla_id, ""),
+                    linea, cuadrante, particula.clase_n4 or "",
+                    particula.clase_n3 or "",
+                    json.dumps(particula.color_rgb) if particula.color_rgb is not None else "",
+                    particula.fuente_color if particula.color_rgb is not None else "",
+                    particula.area_um2,
+                    f"{largo:.3f}" if largo != "" else "",
+                    f"{ancho:.3f}" if ancho != "" else "",
+                    f"{diametro:.3f}" if diametro is not None else "",
+                    "", "",  # Volumen 3D no deducible sin hipótesis explícita.
+                    particula.escala_um_por_pixel if particula.escala_um_por_pixel is not None else "",
+                ])
                 continue
             yield writer.writerow(
                 [

@@ -226,7 +226,7 @@
   </table>
 
   <h3 class="subsection-title">03.1 &nbsp; Casillas detectadas por imagen</h3>
-  <p class="reading-note">Trazabilidad del segundo detector por análisis. Las etiquetas «Casilla 1», «Casilla 2», etc. son ordinales calculados por imagen y no identifican posiciones físicas de la cuadrícula. Las cajas se expresan en píxeles de la imagen original.</p>
+  <p class="reading-note">Trazabilidad del segundo detector por análisis. «Casilla 1», «Casilla 2», etc. son ordinales del modelo YOLO. El código físico de línea y cuadrante aparece por separado únicamente si está identificado en el nombre original del archivo; no existe correspondencia automática entre ambos códigos. Las cajas se expresan en píxeles de la imagen original.</p>
   <table class="auxiliary-table" repeat="1">
     <thead><tr>
       <th width="19%">Imagen / análisis</th>
@@ -259,7 +259,7 @@
     <tbody>
     {% for casilla in filas_casillas %}
       <tr>
-        <td><strong>{{ casilla.etiqueta }}</strong><br/><span class="secondary">ID #{{ casilla.id }}</span></td>
+        <td><strong>{{ casilla.etiqueta }}</strong><br/><span class="secondary">ID #{{ casilla.id }}</span><br/><span class="secondary">Cuadrante de imagen: {{ casilla.cuadrante_fisico }}</span></td>
         <td>{{ casilla.imagen }} / #{{ casilla.analisis_id }}</td>
         <td>{{ casilla.bbox }}</td>
         <td>{{ casilla.confianza }}</td>
@@ -273,6 +273,40 @@
   {% endif %}
   <p class="caption">Se contabiliza una partícula en una casilla solo si al menos el 50 % de su cuerpo cae dentro de ella. Se usa la máscara de segmentación si existe o la caja delimitadora en caso contrario. Una detección con más de la mitad fuera no suma en esa casilla y conserva su registro para trazabilidad. La confianza pertenece al detector auxiliar de casillas.</p>
 
+  <h3 class="subsection-title">03.2 &nbsp; Caracterización por casilla y cuadrante</h3>
+  <p class="reading-note">Solo se detallan partículas contabilizadas conforme a la regla de superposición del 50 %. El cuadrante físico identifica el archivo, no equivale al ordinal de casilla. Largo y ancho son los lados de la caja calibrada; el diámetro equivalente 2D procede del área de máscara, cuando existe. No son dimensiones tridimensionales confirmadas.</p>
+  {% if filas_particulas_casillas %}
+  <table class="auxiliary-table" repeat="1">
+    <thead><tr>
+      <th width="8%">ID</th>
+      <th width="16%">Imagen / casilla</th>
+      <th width="14%">Cuadrante</th>
+      <th width="11%">Forma</th>
+      <th width="10%">Color</th>
+      <th width="10%">Largo caja*</th>
+      <th width="10%">Ancho caja*</th>
+      <th width="11%">Diám. 2D*</th>
+      <th width="10%">Vol. estim.*</th>
+    </tr></thead>
+    <tbody>
+    {% for particula in filas_particulas_casillas %}
+      <tr>
+        <td>#{{ particula.id }}</td>
+        <td>Imagen {{ particula.imagen }}<br/>{{ particula.casilla }}</td>
+        <td>{{ particula.cuadrante_fisico }}</td>
+        <td>{{ particula.forma }}</td>
+        <td>{{ particula.color }}</td>
+        <td>{{ particula.longitud }}</td>
+        <td>{{ particula.ancho }}</td>
+        <td>{{ particula.diametro_equivalente_2d }}</td>
+        <td>{{ particula.volumen_estimado }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">No hay partículas contabilizadas dentro de casillas con geometría verificable en este lote.</p>{% endif %}
+  <p class="caption">* Largo, ancho y diámetro equivalente en µm; volumen estimado en cm³. «—» indica dato no determinado, no cero. No se calcula volumen a partir de una sola imagen 2D sin hipótesis geométrica validada para esa partícula.</p>
+
   {% if total_imagenes > 4 %}<div style="page-break-before: always;"></div>{% endif %}
   <table class="section-header" role="presentation">
     <tr><td class="section-number">04</td><td class="section-title">Método y alcance</td>
@@ -282,7 +316,8 @@
     <tr><td class="term">Identificación</td><td>La forma (por ejemplo, fibra o fragmento) se estima con el modelo de visión computacional. La confirmación del material requiere un método analítico complementario; este informe no la acredita.</td></tr>
     <tr><td class="term">Dimensiones*</td><td>El área corresponde a la máscara de segmentación cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja delimitadora en los demás casos. La longitud de caja equivale al lado mayor de la caja multiplicado por la escala almacenada; no es la longitud real de una fibra.</td></tr>
     <tr><td class="term">Calibración*</td><td>Los tamaños dependen de la escala en µm por píxel configurada durante la inferencia. {% if sin_calibracion %}{{ sin_calibracion }} detección(es) no registraron escala individual, por lo que no se presenta longitud calculada para ellas.{% else %}Las detecciones incluidas tienen una escala individual registrada.{% endif %} No se ha certificado aquí la exactitud metrológica.</td></tr>
-    <tr><td class="term">Color y confianza</td><td>El RGB se obtiene de los píxeles segmentados cuando hay máscara o de la caja, que puede incluir fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
+    <tr><td class="term">Color y confianza</td><td>El RGB se estima a partir de los píxeles segmentados cuando hay máscara; cuando solo existe caja, la lectura es aproximada y susceptible a contaminación del fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
+    <tr><td class="term">Volumen geométrico*</td><td>Se distingue el volumen medido de cualquier estimación por geometría. La aplicación no rellena automáticamente volúmenes 3D sin calibración, hipótesis de forma verificable, mediciones suficientes y método documentado. Las columnas vacías o «—» significan «No determinado».</td></tr>
     <tr><td class="term">Casillas auxiliares</td><td>El detector fijo de casillas se ejecuta después del detector de partículas. Para contar una partícula en una casilla se exige que al menos el 50 % del área de su cuerpo esté dentro de la casilla, usando la máscara cuando existe y la caja de detección como aproximación en los otros casos. Si más de la mitad queda fuera, la partícula se excluye del conteo de esa casilla. Ante varias casillas elegibles se prioriza el mayor porcentaje incluido. Las etiquetas son ordinales dentro de la imagen. Si el detector auxiliar falla, las partículas detectadas por el modelo principal se conservan.</td></tr>
     <tr><td class="term">Alcance del conteo</td><td>Las cifras se refieren únicamente a las imágenes incluidas en este dataset. No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
   </table>

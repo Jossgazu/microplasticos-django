@@ -231,6 +231,8 @@ class ExportacionPdfTests(TestCase):
         self.assertNotIn("<script>alert(1)</script>", html)
 
     def test_pdf_casillas_incluye_modelos_estados_bbox_conteos_por_imagen(self):
+        self.a1.nombre_archivo_original = "LC C10.png"
+        self.a1.save(update_fields=["nombre_archivo_original"])
         primera = Casilla.objects.create(
             fk_analisis=self.a1, indice=1, etiqueta="Casilla 1",
             bbox_xyxy=[10, 20, 80, 100], confianza="0.9600",
@@ -277,12 +279,19 @@ class ExportacionPdfTests(TestCase):
         )
         self.assertEqual(contexto["filas_casillas"][0]["bbox"], "(10.0, 20.0) / (80.0, 100.0)")
         self.assertEqual(contexto["filas_casillas"][0]["confianza"], "0.960")
+        self.assertEqual(contexto["filas_casillas"][0]["cuadrante_fisico"], "LC / C10")
+        self.assertEqual(len(contexto["filas_particulas_casillas"]), 3)
+        self.assertEqual(contexto["filas_particulas_casillas"][0]["casilla"], "Casilla 1")
+        self.assertEqual(contexto["filas_particulas_casillas"][0]["cuadrante_fisico"], "LC / C10")
+        self.assertEqual(contexto["filas_particulas_casillas"][0]["volumen_estimado"], "—")
         self.assertEqual(
             [item["modelo_casillas"] for item in contexto["imagenes"]],
             ["boxes-2026-v1", "boxes-2026-v2"],
         )
         html = html_informe([self.a1, self.a2])
         self.assertIn("Contadas", html)
+        self.assertIn("Caracterización por casilla y cuadrante", html)
+        self.assertIn("LC / C10", html)
         self.assertLess(html.index("Detalle de detecciones"), html.index("Casillas detectadas por imagen"))
         self.assertLess(html.index("Casillas detectadas por imagen"), html.index("Método y alcance"))
         for dato in ("boxes-2026-v1", "boxes-2026-v2", "BBox", "Partículas", "0.960", "Casilla 2"):
