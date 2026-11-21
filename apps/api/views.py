@@ -2,9 +2,8 @@ import csv
 import json
 import logging
 import math
-import re
-from pathlib import Path
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -13,6 +12,7 @@ from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.decorators import method_decorator
 from django.utils.text import slugify
@@ -33,7 +33,17 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Casilla, Dataset, Entrenamiento, Muestra, Particula, Usuario
+from .models import (
+    Analisis,
+    Casilla,
+    Dataset,
+    Entrenamiento,
+    MediaImagen,
+    Muestra,
+    Particula,
+    Usuario,
+    nombre_original_seguro,
+)
 from .permissions import EsAdministrador
 from .serializers import (
     AnalisisCreateSerializer,
@@ -428,7 +438,7 @@ class AnalisisListCreateView(StandardAPIView):
         analisis = (
             Analisis.objects.filter(fk_usuario=request.user)
             .select_related("fk_muestra")
-            .prefetch_related("particulas", "casillas__particulas")
+            .prefetch_related("particulas", "casillas__particulas", "archivos_media")
             .order_by("-fecha_analisis")
         )
 
@@ -509,17 +519,22 @@ class AnalisisListCreateView(StandardAPIView):
         try:
             # El archivo guardado utiliza UUID: sin conservar aqui el nombre
             # original no es posible reconstruir "Linea" y "Cuadrado".
-            nombre_recibido = Path(serializer.validated_data["ruta_imagen_original"].name).name
+            nombre_recibido = nombre_original_seguro(
+                serializer.validated_data["ruta_imagen_original"].name
+            )
             analisis = serializer.save(
                 fk_usuario=request.user,
                 fk_dataset=lote,
-                nombre_archivo_original=nombre_recibido[:255],
+                nombre_archivo_original=nombre_recibido,
                 # Muestra inmediatamente la versión elegida, también mientras
                 # Celery mantiene la imagen en cola; el worker deja luego la
                 # versión realmente utilizada en el registro definitivo.
                 modelo_version=modelo_en_uso()[0]["version"],
                 estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
             )
+            # El FileField ya guardó la imagen con UUID. MEDIA conserva el
+            # nombre recibido y apunta al mismo archivo, sin duplicarlo.
+            MediaImagen.registrar(analisis, "ORIGINAL")
         except OSError:
             logger.exception(
                 "No se pudo almacenar la imagen original del usuario %s",
@@ -894,7 +909,7 @@ class AnalisisDetailView(StandardAPIView):
         # administrador. Las acciones de creación/edición siguen bajo sus
         # controles de propiedad; esto no concede acceso a investigadores ajenos.
         visibles = Analisis.objects.select_related("fk_muestra").prefetch_related(
-            "particulas", "casillas__particulas",
+            "particulas", "casillas__particulas", "archivos_media",
         )
         if not puede_consultar_analisis_ajeno(request.user):
             visibles = visibles.filter(fk_usuario=request.user)
@@ -1040,7 +1055,9 @@ class ResultadosExportarPdfView(StandardAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related("particulas")
+        visibles = Analisis.objects.select_related("fk_muestra").prefetch_related(
+            "particulas", "casillas", "archivos_media",
+        )
         if not puede_consultar_analisis_ajeno(request.user):
             visibles = visibles.filter(fk_usuario=request.user)
         encontrados = {item.pk: item for item in visibles.filter(pk__in=ids)}
@@ -1110,7 +1127,9 @@ class DatasetReportePdfView(ResultadosExportarPdfView):
             fk_dataset=lote,
             fk_muestra=lote.fk_muestra,
             fk_usuario=lote.fk_usuario,
-        ).select_related("fk_muestra").prefetch_related("particulas")
+        ).select_related("fk_muestra").prefetch_related(
+            "particulas", "casillas", "archivos_media",
+        )
         # Orden estable para generar el mismo informe al repetir la descarga.
         analisis = list(analisis.order_by("id_analisis"))
         if not analisis:
@@ -1160,6 +1179,44 @@ class Echo:
 
 class ResultadosExportarView(StandardAPIView):
     permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def _nombre_csv(request, *, analisis_id=None, analisis_ids=None,
+                    muestra_codigo=None, estado=None, fecha_desde=None, fecha_hasta=None):
+        """Nombre reproducible y seguro para el lote exportado, incluso sin detecciones.
+
+        Las fechas corresponden a la colecta y a la descarga en Perú, NO
+        pretenden ser la fecha de cada micrografía individual del lote.
+        """
+        fecha_exportacion = timezone.now().astimezone(ZoneInfo("America/Lima")).date().isoformat()
+        nombre_generico = f"microplastscan_resultados_exportado-{fecha_exportacion}.csv"
+        if not analisis_id and not analisis_ids and not muestra_codigo:
+            return nombre_generico
+        analisis = Analisis.objects.all()
+        if not puede_consultar_analisis_ajeno(request.user):
+            analisis = analisis.filter(fk_usuario=request.user)
+        if analisis_id:
+            analisis = analisis.filter(pk=analisis_id)
+        if analisis_ids:
+            analisis = analisis.filter(pk__in=analisis_ids)
+        if muestra_codigo:
+            analisis = analisis.filter(fk_muestra__codigo__iexact=muestra_codigo)
+        if estado:
+            analisis = analisis.filter(estado=estado)
+        if fecha_desde:
+            analisis = analisis.filter(fecha_analisis__date__gte=fecha_desde)
+        if fecha_hasta:
+            analisis = analisis.filter(fecha_analisis__date__lte=fecha_hasta)
+        resumenes = list(analisis.values_list(
+            "fk_muestra__codigo", "fk_muestra__fecha_colecta", "fk_dataset_id",
+        ).distinct()[:2])
+        if len(resumenes) != 1:
+            return nombre_generico
+        codigo, colecta, lote_id = resumenes[0]
+        codigo_seguro = slugify(codigo, allow_unicode=False)[:40] or "muestra"
+        lote = f"lote-{lote_id}" if lote_id else "lote-sin-id"
+        fecha_colecta = colecta.isoformat() if colecta else "sin-fecha"
+        return f"microplastscan_{codigo_seguro}_{lote}_colecta-{fecha_colecta}_exportado-{fecha_exportacion}.csv"
 
     COLUMNAS_LABORATORIO = (
         "Linea", "Cuadrado", "Cantidad", "Tipo", "Color",
@@ -1251,11 +1308,13 @@ class ResultadosExportarView(StandardAPIView):
             particulas = particulas.filter(fk_analisis_id=analisis_id)
 
         analisis_ids = request.query_params.get("analisis_ids")
+        ids_validos = None
         if analisis_ids:
             partes = [parte.strip() for parte in analisis_ids.split(",")]
             if not partes or any(not parte.isdecimal() for parte in partes):
                 return self.error("analisis_ids debe contener IDs numéricos separados por coma.", status=status.HTTP_400_BAD_REQUEST)
-            particulas = particulas.filter(fk_analisis_id__in=[int(parte) for parte in partes])
+            ids_validos = [int(parte) for parte in partes]
+            particulas = particulas.filter(fk_analisis_id__in=ids_validos)
 
         muestra_codigo = request.query_params.get("muestra")
         if muestra_codigo:
@@ -1296,7 +1355,12 @@ class ResultadosExportarView(StandardAPIView):
         response = StreamingHttpResponse(
             self._filas(particulas, formato=formato), content_type="text/csv; charset=utf-8"
         )
-        response["Content-Disposition"] = 'attachment; filename="resultados.csv"'
+        nombre_csv = self._nombre_csv(
+            request, analisis_id=analisis_id, analisis_ids=ids_validos,
+            muestra_codigo=muestra_codigo, estado=estado,
+            fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
+        )
+        response["Content-Disposition"] = f'attachment; filename="{nombre_csv}"'
         return response
 
     @staticmethod
@@ -1363,9 +1427,20 @@ class ResultadosExportarView(StandardAPIView):
         etiquetas = {}
         indices = {}
         casillas_por_analisis = []
+        ultimo_archivo_id = None
+        nombre_archivo_verificado = ""
         for particula in particulas.iterator():
             analisis = particula.fk_analisis
             muestra = analisis.fk_muestra
+            if formato in ("laboratorio", "casillas", "cientifico") and analisis.pk != ultimo_archivo_id:
+                # MEDIA guarda el nombre entregado antes de reemplazarlo por
+                # UUID en almacenamiento privado. Si la migración histórica
+                # no conoce el nombre, nunca lo reconstruimos del UUID.
+                nombre_archivo_verificado = (MediaImagen.objects.filter(
+                    fk_analisis_id=analisis.pk, tipo="ORIGINAL",
+                ).values_list("nombre_original", flat=True).first()
+                    or analisis.nombre_archivo_original or "")
+                ultimo_archivo_id = analisis.pk
             casilla_id = None
             if formato != "laboratorio":
                 if analisis.pk != ultimo_analisis_id:
@@ -1382,7 +1457,7 @@ class ResultadosExportarView(StandardAPIView):
                     ultimo_analisis_id = analisis.pk
                 casilla_id = asignaciones.get(particula.pk)
             if formato in ("laboratorio", "casillas"):
-                linea, cuadrado = self._linea_cuadrado(analisis.nombre_archivo_original)
+                linea, cuadrado = self._linea_cuadrado(nombre_archivo_verificado)
                 altura, diametro = self._dimensiones_caja(particula)
                 # Formato laboratorio: 1 por detección (registro bruto).
                 # Formato casillas: 0 sin casilla válida (no entra en recuentos
@@ -1405,7 +1480,7 @@ class ResultadosExportarView(StandardAPIView):
                 yield writer.writerow(fila)
                 continue
             if formato == "cientifico":
-                linea, cuadrante = self._linea_cuadrado(analisis.nombre_archivo_original)
+                linea, cuadrante = self._linea_cuadrado(nombre_archivo_verificado)
                 largo, ancho = self._dimensiones_caja(particula)
                 diametro = self._diametro_equivalente_2d(particula)
                 # SIN_DETECCIONES significa evaluación ejecutada sin casillas;
@@ -1413,7 +1488,7 @@ class ResultadosExportarView(StandardAPIView):
                 evaluado = bool(casillas_por_analisis) or analisis.estado_casillas == "SIN_DETECCIONES"
                 yield writer.writerow([
                     analisis.fk_dataset_id or "", muestra.codigo,
-                    analisis.id_analisis, analisis.nombre_archivo_original or "",
+                    analisis.id_analisis, nombre_archivo_verificado,
                     particula.id_particula, analisis.estado_casillas or "NO_CONFIGURADO",
                     int(casilla_id is not None) if evaluado else "",
                     casilla_id or "", indices.get(casilla_id, ""),

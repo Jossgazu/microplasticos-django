@@ -56,6 +56,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # Backend ejecuta `manage.py migrate` antes de levantar Gunicorn.
+      # Evitar que Celery procese imágenes con código nuevo antes de crear MEDIA.
+      backend:
+        condition: service_healthy
 
   redis:
     image: redis:7.4-alpine

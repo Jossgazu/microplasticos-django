@@ -131,6 +131,16 @@ def _estado_casillas(estado):
     }.get(estado, "No informado")
 
 
+def _nombre_original_media(analisis):
+    """Nombre de laboratorio desde MEDIA, nunca desde la ruta UUID privada."""
+    original = next(
+        (media for media in analisis.archivos_media.all()
+         if media.tipo == "ORIGINAL" and media.nombre_original),
+        None,
+    )
+    return original.nombre_original if original else (analisis.nombre_archivo_original or "")
+
+
 def contexto_informe(analisis):
     """Prepara un documento técnico reproducible sin inferir resultados no medidos."""
     analisis = list(analisis)
@@ -151,8 +161,9 @@ def contexto_informe(analisis):
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
         casillas = list(item.casillas.all())
+        nombre_original = _nombre_original_media(item)
         asignaciones, conteos_casillas = asociaciones_casillas_vigentes(particulas, casillas)
-        linea_fisica, cuadrante_fisico = codigo_cuadricula_archivo(item.nombre_archivo_original)
+        linea_fisica, cuadrante_fisico = codigo_cuadricula_archivo(nombre_original)
         codigo_fisico = f"{linea_fisica} / {cuadrante_fisico}" if linea_fisica and cuadrante_fisico else "No registrado"
         por_id_casilla = {casilla.pk: casilla for casilla in casillas}
         for casilla in sorted(casillas, key=lambda casilla: (casilla.indice, casilla.pk)):
@@ -171,6 +182,7 @@ def contexto_informe(analisis):
         imagenes.append({
             "indice": indice,
             "id": item.pk,
+            "nombre_original": nombre_original,
             "modelo": item.modelo_version,
             "modelo_casillas": item.modelo_casillas_version or "No configurado",
             "estado_casillas": _estado_casillas(item.estado_casillas),

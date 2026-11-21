@@ -216,6 +216,7 @@
       <td>
         <p class="image-index">FIG. {{ imagen.indice|stringformat:"02d" }}</p>
         <p class="image-label">Análisis #{{ imagen.id }} &nbsp; / &nbsp; {{ imagen.total }} detecciones</p>
+        <p class="image-meta">Archivo de laboratorio: {{ imagen.nombre_original|default:"No registrado" }}</p>
         <p class="image-meta">Partículas: {{ imagen.modelo }} &nbsp; · &nbsp; {{ imagen.canal }}<br/>{{ imagen.estado }} &nbsp; · &nbsp; {{ imagen.fecha }}<br/>Casillas: {{ imagen.modelo_casillas }} &nbsp; · &nbsp; {{ imagen.estado_casillas }}</p>
         {% if imagen.vista %}<img class="image" src="{{ imagen.vista }}" alt="Vista del análisis {{ imagen.id }}" />
         {% else %}<p class="empty">Imagen no disponible.</p>{% endif %}

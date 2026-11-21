@@ -1,3 +1,4 @@
+import unicodedata
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ from django.contrib.auth.models import (
 )
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 # ---------- Managers ----------
@@ -302,6 +304,70 @@ class Analisis(models.Model):
 
     def __str__(self):
         return f"Análisis #{self.id_analisis} – {self.fk_muestra.codigo}"
+
+
+def nombre_original_seguro(nombre):
+    """Conserva el nombre de laboratorio sin directorios ni caracteres de control.
+
+    Los separadores Windows y POSIX se eliminan, sin derivar el nombre del UUID
+    asignado al archivo persistido en el almacenamiento privado.
+    """
+    limpio = unicodedata.normalize('NFC', str(nombre or ''))
+    limpio = limpio.replace('\\', '/').rsplit('/', 1)[-1]
+    limpio = ''.join(caracter for caracter in limpio if unicodedata.category(caracter) != 'Cc')
+    limpio = limpio.strip()
+    return ('' if limpio in {'.', '..'} else limpio)[:255]
+
+
+class MediaImagen(models.Model):
+    """Metadatos del archivo: la imagen sigue alojada una sola vez en ANALISIS.
+
+    No hay FileField adicional: ruta_archivo apunta al nombre privado existente
+    y las URLs continúan resolviéndose mediante el propietario de ANALISIS.
+    """
+
+    TIPOS = [('ORIGINAL', 'Original'), ('ANOTADA', 'Anotada')]
+
+    id_media = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    fk_analisis = models.ForeignKey(
+        Analisis, on_delete=models.CASCADE, db_column='id_analisis',
+        related_name='archivos_media',
+    )
+    tipo = models.CharField(max_length=8, choices=TIPOS)
+    nombre_original = models.CharField(max_length=255, blank=True, default='')
+    ruta_archivo = models.CharField(max_length=260)
+    fecha_registro = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'MEDIA'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('fk_analisis', 'tipo'), name='media_tipo_por_analisis',
+            ),
+        ]
+
+    @classmethod
+    def registrar(cls, analisis, tipo):
+        """Crea o actualiza metadatos cuando el FileField real ya fue guardado.
+
+        Idempotente ante reintentos Celery: mantiene el UUID y fecha originales.
+        """
+        if tipo == 'ORIGINAL':
+            ruta = analisis.ruta_imagen_original.name
+            nombre = nombre_original_seguro(analisis.nombre_archivo_original)
+        elif tipo == 'ANOTADA':
+            ruta = analisis.ruta_imagen_segmentada.name
+            nombre = ''  # El JPEG generado no tiene nombre de captura externo.
+        else:
+            raise ValueError(f'Tipo de archivo MEDIA desconocido: {tipo}')
+        if not ruta:
+            return None
+        media, _ = cls.objects.update_or_create(
+            fk_analisis=analisis,
+            tipo=tipo,
+            defaults={'nombre_original': nombre, 'ruta_archivo': ruta},
+        )
+        return media
 
 
 # ---------- 7. CASILLA Y PARTICULA ----------

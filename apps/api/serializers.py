@@ -10,7 +10,17 @@ from rest_framework_simplejwt.serializers import (
     TokenObtainPairSerializer as SimpleJWTTokenObtainPairSerializer,
 )
 
-from .models import Analisis, Casilla, Dataset, Entrenamiento, Muestra, Particula, Rol, Usuario
+from .models import (
+    Analisis,
+    Casilla,
+    Dataset,
+    Entrenamiento,
+    MediaImagen,
+    Muestra,
+    Particula,
+    Rol,
+    Usuario,
+)
 from .services.casillas import asociaciones_casillas_vigentes
 from .services.entrenamiento import DatasetInvalidoError, inspeccionar_dataset
 
@@ -303,6 +313,15 @@ class CasillaSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class MediaImagenPublicSerializer(serializers.ModelSerializer):
+    """Metadatos públicos al propietario; nunca revelar la ruta privada."""
+
+    class Meta:
+        model = MediaImagen
+        fields = ("id_media", "tipo", "nombre_original", "fecha_registro")
+        read_only_fields = fields
+
+
 class ResumenAnalisisSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     fibra = serializers.IntegerField()
@@ -316,7 +335,9 @@ class AnalisisSerializer(serializers.ModelSerializer):
     total_particulas = serializers.IntegerField(source="particulas.count", read_only=True)
     particulas = ParticulaSerializer(many=True, read_only=True)
     casillas = CasillaSerializer(many=True, read_only=True)
+    archivos_media = MediaImagenPublicSerializer(many=True, read_only=True)
     resumen = serializers.SerializerMethodField()
+    nombre_archivo_original = serializers.SerializerMethodField()
     ruta_imagen_original = serializers.SerializerMethodField()
     ruta_imagen_segmentada = serializers.SerializerMethodField()
 
@@ -335,6 +356,7 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "fecha_fin_procesamiento",
             "fecha_analisis",
             "nombre_archivo_original",
+            "archivos_media",
             "ruta_imagen_original",
             "ruta_imagen_segmentada",
             "canal_led",
@@ -346,6 +368,17 @@ class AnalisisSerializer(serializers.ModelSerializer):
             "casillas",
         )
         read_only_fields = fields
+
+    @extend_schema_field(serializers.CharField(allow_blank=True))
+    def get_nombre_archivo_original(self, obj):
+        # Mantener la clave histórica del API para los clientes existentes.
+        # Una nueva carga obtiene el dato de MEDIA, no del nombre UUID en disco.
+        original = next(
+            (media for media in obj.archivos_media.all() if media.tipo == "ORIGINAL"),
+            None,
+        )
+        return (original.nombre_original if original and original.nombre_original
+                else obj.nombre_archivo_original)
 
     def _file_url(self, obj, archivo, tipo):
         if not archivo or not archivo.name:

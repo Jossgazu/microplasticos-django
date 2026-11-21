@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
 
-from ..models import Analisis, Casilla, Particula
+from ..models import Analisis, Casilla, MediaImagen, Particula
 from .casillas import indice_casilla_particula, servicio_casillas
 from .inferencia import servicio_yolo
 
@@ -110,4 +110,7 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
                 "modelo_casillas_version",
             ]
         )
+        # Registrar el JPEG anotado tras guardar su FileField; en una
+        # reentrega se actualiza la referencia sin duplicar metadatos o bytes.
+        MediaImagen.registrar(actual, 'ANOTADA')
     return actual
