@@ -12,7 +12,7 @@ from statistics import median
 
 from django.template.loader import render_to_string
 from django.utils import timezone
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 from .casillas import asociaciones_casillas_vigentes
 from .identificacion_cuadricula import codigo_cuadricula_archivo
@@ -33,13 +33,74 @@ def _fecha(valor, hora=False):
     return valor.strftime("%d/%m/%Y")
 
 
-def _miniatura(analisis):
+def _superponer_seleccion(imagen, particulas, tamano_original):
+    """Dibuja geometría almacenada sobre la miniatura, sin inventar máscaras."""
+    factor_x = imagen.width / tamano_original[0]
+    factor_y = imagen.height / tamano_original[1]
+    dibujo = ImageDraw.Draw(imagen, "RGBA")
+    borde = (19, 115, 112, 255)
+
+    def punto(x, y):
+        return (
+            min(max(x * factor_x, 0), imagen.width - 1),
+            min(max(y * factor_y, 0), imagen.height - 1),
+        )
+
+    for particula in particulas:
+        vertices = particula.segmentacion_xy
+        poligono = None
+        if isinstance(vertices, (list, tuple)) and len(vertices) >= 3:
+            try:
+                coordenadas = [(float(x), float(y)) for x, y in vertices]
+                area_doble = sum(
+                    x1 * y2 - x2 * y1
+                    for (x1, y1), (x2, y2) in zip(
+                        coordenadas, coordenadas[1:] + coordenadas[:1],
+                    )
+                )
+                if (
+                    all(math.isfinite(valor) for par in coordenadas for valor in par)
+                    and math.isfinite(area_doble) and abs(area_doble) > 0
+                ):
+                    poligono = [punto(x, y) for x, y in coordenadas]
+            except (TypeError, ValueError, OverflowError):
+                pass
+        if poligono:
+            dibujo.polygon(poligono, fill=(19, 115, 112, 48))
+            dibujo.line(poligono + poligono[:1], fill=borde, width=2)
+            etiqueta_x = min(x for x, _ in poligono)
+            etiqueta_y = min(y for _, y in poligono)
+        else:
+            caja = particula.bbox_xyxy
+            if not isinstance(caja, (list, tuple)) or len(caja) != 4:
+                continue
+            try:
+                x1, y1, x2, y2 = [float(valor) for valor in caja]
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not all(map(math.isfinite, (x1, y1, x2, y2))) or x2 <= x1 or y2 <= y1:
+                continue
+            izquierda, arriba = punto(x1, y1)
+            derecha, abajo = punto(x2, y2)
+            dibujo.rectangle((izquierda, arriba, derecha, abajo), outline=borde, width=2)
+            etiqueta_x, etiqueta_y = izquierda, arriba
+        dibujo.text((etiqueta_x + 3, etiqueta_y + 3), f"#{particula.pk}", fill=borde)
+
+
+def _miniatura(analisis, *, particulas=None):
     """Genera una vista previa pequeña sin exponer el endpoint private-media.
 
     El reporte no falla si la imagen ya no existe en el almacenamiento.
     Evita incorporar en base64 archivos enormes al documento PDF.
     """
-    for archivo in (analisis.ruta_imagen_segmentada, analisis.ruta_imagen_original):
+    # Una anotada previa contiene detecciones excluidas. La selección nunca
+    # recurre a ella, ni siquiera si falta el original en el storage privado.
+    archivos = (
+        (analisis.ruta_imagen_original,)
+        if particulas is not None
+        else (analisis.ruta_imagen_segmentada, analisis.ruta_imagen_original)
+    )
+    for archivo in archivos:
         if not archivo or not archivo.name:
             continue
         try:
@@ -48,6 +109,7 @@ def _miniatura(analisis):
                     if imagen.width * imagen.height > 30_000_000:
                         continue
                     miniatura = ImageOps.exif_transpose(imagen)
+                    tamano_original = miniatura.size
                     miniatura.thumbnail((850, 620), Image.Resampling.LANCZOS)
                     if miniatura.mode == "RGBA":
                         fondo = Image.new("RGB", miniatura.size, "white")
@@ -55,6 +117,8 @@ def _miniatura(analisis):
                         miniatura = fondo
                     elif miniatura.mode != "RGB":
                         miniatura = miniatura.convert("RGB")
+                    if particulas is not None:
+                        _superponer_seleccion(miniatura, particulas, tamano_original)
                     buffer = io.BytesIO()
                     miniatura.save(buffer, format="JPEG", quality=78, optimize=True)
             return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -141,10 +205,18 @@ def _nombre_original_media(analisis):
     return original.nombre_original if original else (analisis.nombre_archivo_original or "")
 
 
-def contexto_informe(analisis):
-    """Prepara un documento técnico reproducible sin inferir resultados no medidos."""
+def contexto_informe(analisis, *, particula_ids=None):
+    """Prepara un documento técnico reproducible sin inferir resultados no medidos.
+
+    None conserva el informe completo; la API normaliza a None una selección
+    que incluya todos los IDs del dataset para mantener el comportamiento legacy.
+    """
     analisis = list(analisis)
     muestra = analisis[0].fk_muestra
+    seleccion_parcial = particula_ids is not None
+    if seleccion_parcial:
+        particula_ids = set(particula_ids)
+    analisis_incluidos = []
     imagenes = []
     filas = []
     filas_casillas = []
@@ -160,9 +232,16 @@ def contexto_informe(analisis):
 
     for indice, item in enumerate(analisis, start=1):
         particulas = list(item.particulas.all())
+        if seleccion_parcial:
+            particulas = [particula for particula in particulas if particula.pk in particula_ids]
+            if not particulas:
+                continue
+        analisis_incluidos.append(item)
         casillas = list(item.casillas.all())
         nombre_original = _nombre_original_media(item)
         asignaciones, conteos_casillas = asociaciones_casillas_vigentes(particulas, casillas)
+        if seleccion_parcial:
+            casillas = [casilla for casilla in casillas if conteos_casillas[casilla.pk]]
         linea_fisica, cuadrante_fisico = codigo_cuadricula_archivo(nombre_original)
         codigo_fisico = f"{linea_fisica} / {cuadrante_fisico}" if linea_fisica and cuadrante_fisico else "No registrado"
         por_id_casilla = {casilla.pk: casilla for casilla in casillas}
@@ -193,7 +272,7 @@ def contexto_informe(analisis):
             "fecha": _fecha(item.fecha_analisis, hora=True),
             "total": len(particulas),
             "cuadrante_fisico": codigo_fisico,
-            "vista": _miniatura(item),
+            "vista": _miniatura(item, particulas=particulas) if seleccion_parcial else _miniatura(item),
         })
         for particula in particulas:
             forma = (particula.clase_n4 or "SIN CLASIFICAR").replace("_", " ").capitalize()
@@ -247,14 +326,15 @@ def contexto_informe(analisis):
         for color, cantidad in sorted(colores.items(), key=lambda item: (-item[1], item[0]))
     ]
     total_revision = sum(fila["confianza_baja"] for fila in filas)
-    total_completadas = sum(item.estado == "COMPLETADO" for item in analisis)
-    total_fallidas = sum(item.estado == "ERROR" for item in analisis)
-    sin_finalizar = len(analisis) - total_completadas - total_fallidas
+    total_completadas = sum(item.estado == "COMPLETADO" for item in analisis_incluidos)
+    total_fallidas = sum(item.estado == "ERROR" for item in analisis_incluidos)
+    sin_finalizar = len(analisis_incluidos) - total_completadas - total_fallidas
     coordenadas = (
         f"{_numero(muestra.latitud, 6)} / {_numero(muestra.longitud, 6)}"
         if muestra.latitud is not None and muestra.longitud is not None else None
     )
     return {
+        "seleccion_parcial": seleccion_parcial,
         "dataset_id": analisis[0].fk_dataset_id,
         "dataset_nombre": (
             analisis[0].fk_dataset.nombre
@@ -289,17 +369,21 @@ def contexto_informe(analisis):
     }
 
 
-def html_informe(analisis):
+def html_informe(analisis, *, particula_ids=None):
     """La misma plantilla Django es la única fuente del diseño de impresión."""
-    return render_to_string("api/reporte_pdf.html", contexto_informe(analisis))
+    return render_to_string(
+        "api/reporte_pdf.html", contexto_informe(analisis, particula_ids=particula_ids),
+    )
 
 
-def generar_pdf(analisis):
+def generar_pdf(analisis, *, particula_ids=None):
     """Convierte a PDF los estilos y el HTML; no usa impresión del navegador."""
     from xhtml2pdf import pisa
 
     pdf = io.BytesIO()
-    resultado = pisa.CreatePDF(io.BytesIO(html_informe(analisis).encode("utf-8")), dest=pdf)
+    resultado = pisa.CreatePDF(
+        io.BytesIO(html_informe(analisis, particula_ids=particula_ids).encode("utf-8")), dest=pdf,
+    )
     if resultado.err:
         raise RuntimeError("No se pudo generar el documento PDF.")
     return pdf.getvalue()
