@@ -5,12 +5,30 @@ on:
     paths:
       - "apps/api/migrations/**"
       - "apps/api/test_dataset_batch_migration.py"
+      - "apps/api/test_media_imagen.py"
+      - "apps/api/test_export_csv_cp08.py"
+      - "apps/api/test_exportacion_csv_media_fecha.py"
+      - "apps/api/test_admin_report_access.py"
+      - "apps/api/test_exportacion_seleccionada.py"
+      - "apps/api/test_exportacion_pdf_seleccion.py"
+      - "apps/api/services/reportes_pdf.py"
+      - "apps/api/views.py"
+      - "apps/api/models.py"
       - "core/pg_migration_test_settings.py"
       - ".github/workflows/postgres-migrations.yml"
   pull_request:
     paths:
       - "apps/api/migrations/**"
       - "apps/api/test_dataset_batch_migration.py"
+      - "apps/api/test_media_imagen.py"
+      - "apps/api/test_export_csv_cp08.py"
+      - "apps/api/test_exportacion_csv_media_fecha.py"
+      - "apps/api/test_admin_report_access.py"
+      - "apps/api/test_exportacion_seleccionada.py"
+      - "apps/api/test_exportacion_pdf_seleccion.py"
+      - "apps/api/services/reportes_pdf.py"
+      - "apps/api/views.py"
+      - "apps/api/models.py"
       - "core/pg_migration_test_settings.py"
       - ".github/workflows/postgres-migrations.yml"
 
@@ -50,4 +68,10 @@ jobs:
         run: >-
           uv run --frozen python manage.py test
           apps.api.test_dataset_batch_migration
+          apps.api.test_media_imagen
+          apps.api.test_export_csv_cp08
+          apps.api.test_exportacion_csv_media_fecha
+          apps.api.test_admin_report_access
+          apps.api.test_exportacion_seleccionada
+          apps.api.test_exportacion_pdf_seleccion
           --settings=core.pg_migration_test_settings --verbosity=2

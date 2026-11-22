@@ -1,6 +1,7 @@
 """Contrato y aislamiento de la exportación PDF/HTML estandarizada."""
 
 import io
+import re
 import tempfile
 from datetime import date
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from PIL import Image
 from pypdf import PdfReader
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Analisis, Casilla, Dataset, Muestra, Particula, Rol, Usuario
+from .models import Analisis, Casilla, Dataset, MediaImagen, Muestra, Particula, Rol, Usuario
 from .services.reportes_pdf import contexto_informe, html_informe
 
 PDF = "/api/v1/resultados/exportar/pdf/"
@@ -101,6 +102,114 @@ class ExportacionPdfTests(TestCase):
         self.assertContains(respuesta, "Moquegua &lt;script&gt;alert(1)&lt;/script&gt;", html=False)
         self.assertNotIn("<script>alert(1)</script>", respuesta.content.decode("utf-8"))
         self.assertIn("default-src 'none'", respuesta["Content-Security-Policy"])
+
+    def test_laboratorio_diez_columnas_grupos_y_conversiones_desde_media(self):
+        self.a1.nombre_archivo_original = "LB C6.png"
+        self.a1.save(update_fields=["nombre_archivo_original"])
+        MediaImagen.objects.create(
+            fk_analisis=self.a1, tipo="ORIGINAL", nombre_original="LC C10.png",
+            ruta_archivo="analisis/originales/uuid-privado.png",
+        )
+        MediaImagen.objects.create(
+            fk_analisis=self.a1, tipo="ANOTADA", nombre_original="LD C99.png",
+            ruta_archivo="analisis/segmentadas/uuid-anotada.jpg",
+        )
+        self.particula.bbox_xyxy = [10, 20, 41.25, 971.65]
+        self.particula.segmentacion_xy = [[10, 20], [40, 20], [40, 80]]
+        self.particula.save(update_fields=["bbox_xyxy", "segmentacion_xy"])
+        fila = contexto_informe([self.a1])["filas"][0]
+        for campo, valor in {
+            "linea": "LC", "cuadrado": "C10", "cantidad": 1,
+            "tipo": "FIBRA", "color": "AZUL", "altura_total_um": "475.825",
+            "diametro_um": "15.625", "volumen_cm3": "—",
+            "diametro_mm": "0.015625", "altura_mm": "0.475825",
+        }.items():
+            with self.subTest(campo=campo):
+                self.assertEqual(fila[campo], valor)
+
+        html = html_informe([self.a1])
+        tabla = re.search(
+            r'<table class="table lab-table" repeat="2">(.*?)</table>', html, re.S,
+        ).group(1)
+        grupo, encabezado, datos = re.findall(r"<tr>(.*?)</tr>", tabla, re.S)
+        self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", grupo), [
+            "Posición", "Conteo", "Morfologia",
+        ])
+        self.assertRegex(grupo, r'colspan="2"[^>]*>Posición</th>')
+        self.assertRegex(grupo, r'colspan="7"[^>]*>Morfologia</th>')
+        self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", encabezado), [
+            "Linea", "Cuadrado", "Cantidad", "Tipo", "Color", "Altura total µm",
+            "Diametro µm", "Volumen cm3", "Diametro en mm", "altura en mm",
+        ])
+        celdas = re.findall(r"<td[^>]*>(.*?)</td>", datos, re.S)
+        self.assertEqual(len(celdas), 10)
+        self.assertEqual(celdas[:3], ["LC", "C10", "1"])
+        self.assertEqual(celdas[4:], [
+            "AZUL", "475.825", "15.625", "—", "0.015625", "0.475825",
+        ])
+        self.assertEqual(celdas[3], "FIBRA")
+        self.assertNotIn("#", tabla)
+        self.assertNotIn("Revisar", tabla)
+        registro = html.split("Registro visual", 1)[1]
+        self.assertIn("IDs de partículas:", registro)
+        self.assertIn(f"#{self.particula.pk}", registro)
+        self.assertIn("Revisar (confianza &lt; 0,40):", registro)
+        self.assertIn("Volumen cm3 queda sin determinar", html)
+        self.assertNotIn("uuid-privado", html)
+        self.assertLess(html.index("Detalle de detecciones"), html.index("Resumen cuantitativo"))
+
+        self.auth(self.owner)
+        respuesta = self.client.get(dataset_pdf(self.dataset.pk), HTTP_ACCEPT="application/pdf")
+        self.assertEqual(respuesta.status_code, 200)
+        lector = PdfReader(io.BytesIO(respuesta.content))
+        for pagina in lector.pages:
+            self.assertAlmostEqual(float(pagina.mediabox.width), 841.89, delta=1)
+            self.assertAlmostEqual(float(pagina.mediabox.height), 595.28, delta=1)
+        texto = " ".join(pagina.extract_text() for pagina in lector.pages)
+        for valor in ("Posición", "Conteo", "Morfologia", "475.825", "15.625", "0.015625", "0.475825"):
+            with self.subTest(valor=valor):
+                self.assertIn(valor, texto)
+
+    def test_laboratorio_sin_nombre_ni_escala_no_infiere_cuadricula_medidas_o_volumen(self):
+        self.a1.ruta_imagen_original = "analisis/originales/LC-C10-uuid-privado.png"
+        self.a1.save(update_fields=["ruta_imagen_original"])
+        MediaImagen.objects.create(
+            fk_analisis=self.a1, tipo="ORIGINAL", nombre_original="",
+            ruta_archivo=self.a1.ruta_imagen_original.name,
+        )
+        MediaImagen.objects.create(
+            fk_analisis=self.a1, tipo="ANOTADA", nombre_original="LB C6.png",
+            ruta_archivo="analisis/segmentadas/otra-uuid.jpg",
+        )
+        self.particula.escala_um_por_pixel = None
+        self.particula.save(update_fields=["escala_um_por_pixel"])
+        fila = contexto_informe([self.a1])["filas"][0]
+        self.assertEqual(fila["cantidad"], 1)
+        for campo in (
+            "linea", "cuadrado", "altura_total_um", "diametro_um", "volumen_cm3",
+            "diametro_mm", "altura_mm",
+        ):
+            with self.subTest(campo=campo):
+                self.assertEqual(fila[campo], "—")
+        html = html_informe([self.a1])
+        self.assertIn("Archivo de laboratorio: No registrado", html)
+        self.assertNotIn("LC-C10-uuid-privado", html)
+        self.assertNotIn("analisis/originales/", html)
+
+    def test_laboratorio_geometria_o_escala_invalida_no_producen_medidas(self):
+        for caja, escala in (
+            (None, "0.500000"), ([0, 0, 0, 50], "0.500000"),
+            ([30, 20, 10, 50], "0.500000"), ([0, 0, 10], "0.500000"),
+            ([0, 0, "NaN", 50], "0.500000"), ([0, 0, 10, 50], "0.000000"),
+            ([0, 0, 10, 50], "-0.500000"), ([0, 0, 1e308, 1e308], "999999.000000"),
+        ):
+            with self.subTest(caja=caja, escala=escala):
+                self.particula.bbox_xyxy = caja
+                self.particula.escala_um_por_pixel = escala
+                self.particula.save(update_fields=["bbox_xyxy", "escala_um_por_pixel"])
+                fila = contexto_informe([self.a1])["filas"][0]
+                for campo in ("altura_total_um", "diametro_um", "diametro_mm", "altura_mm", "volumen_cm3"):
+                    self.assertEqual(fila[campo], "—")
 
     def test_404_para_id_ajeno_incluido_en_seleccion(self):
         self.auth(self.other)
@@ -223,7 +332,7 @@ class ExportacionPdfTests(TestCase):
         html = html_informe([self.a1, self.a2])
         for texto in (
             "Detalle de detecciones", "Resumen cuantitativo", "Registro visual",
-            "Método y alcance", "Longitud caja", "no constituye identificación química",
+            "Método y alcance", "Altura total µm", "no constituye identificación química",
             "1 detección(es) no registraron escala individual",
         ):
             with self.subTest(texto=texto):
@@ -348,10 +457,22 @@ class ExportacionPdfTests(TestCase):
         self.assertEqual(response.status_code, 200)
         lector = PdfReader(io.BytesIO(response.content))
         self.assertGreaterEqual(len(lector.pages), 2)
-        texto = " ".join(p.extract_text() for p in lector.pages)
+        paginas = [p.extract_text() for p in lector.pages]
+        texto = " ".join(paginas)
         ultimo = Particula.objects.filter(fk_analisis=self.a1).order_by("-pk").first()
         self.assertIn(f"#{ultimo.pk}", texto)
-        self.assertGreaterEqual(texto.count("Longitud caja"), 2)
+        paginas_detalle = [pagina for pagina in paginas if "Cantidad" in pagina]
+        self.assertGreaterEqual(len(paginas_detalle), 2)
+        for pagina in paginas_detalle:
+            for encabezado in (
+                "Posición", "Conteo", "Morfologia", "Linea", "Cuadrado", "Cantidad",
+                "Tipo", "Color", "Altura total µm", "Diametro µm", "Volumen cm3",
+                "Diametro en mm", "altura en mm",
+            ):
+                with self.subTest(encabezado=encabezado):
+                    self.assertIn(encabezado, pagina)
+        pagina_titulo = next(pagina for pagina in paginas if "Detalle de detecciones" in pagina)
+        self.assertIn("Posición", pagina_titulo)
 
     def test_dataset_pdf_incluye_todas_las_imagenes_sin_listar_ids(self):
         self.auth(self.owner)

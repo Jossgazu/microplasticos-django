@@ -45,10 +45,12 @@ class CsvCientificoTests(APIBaseTestCase):
             "analisis_ids": str(self.analisis.pk), "formato": formato,
         })
         self.assertEqual(respuesta.status_code, 200)
-        return list(csv.DictReader(
-            io.StringIO(b"".join(respuesta.streaming_content).decode("utf-8-sig")),
-            delimiter=";",
-        ))
+        contenido = io.StringIO(b"".join(respuesta.streaming_content).decode("utf-8-sig"))
+        if formato == "laboratorio":
+            self.assertEqual(next(csv.reader(contenido, delimiter=";")), [
+                "Posición", "", "Conteo", "Morfologia", "", "", "", "", "", "",
+            ])
+        return list(csv.DictReader(contenido, delimiter=";"))
 
     def test_tiene_identificadores_fisicos_y_yolo_sin_confundirlos(self):
         valida = self._particula()
@@ -84,8 +86,9 @@ class CsvCientificoTests(APIBaseTestCase):
         self.assertEqual(fila["metodo_volumen"], "")
         self.assertEqual(fila["diametro_equivalente_2d_um"], "")
         laboratorio, = self._exportar("laboratorio")
-        self.assertEqual(len(laboratorio), 9)
+        self.assertEqual(len(laboratorio), 10)
         self.assertEqual(laboratorio["Volumen cm3"], "")
+        self.assertEqual(laboratorio["altura en mm"], "")
 
     def test_sin_evaluacion_no_equivale_a_cero_contabilizado(self):
         self.casilla.delete()

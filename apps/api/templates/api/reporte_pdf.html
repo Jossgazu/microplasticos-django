@@ -6,20 +6,20 @@
   <style type="text/css">
     /* xhtml2pdf: estructura editorial construida con tablas, sin CSS Grid. */
     @page {
-      size: A4 portrait;
+      size: A4 landscape;
       margin: 19mm 17mm 19mm 17mm;
       @frame pie {
         -pdf-frame-content: pie_documento;
         left: 17mm;
-        top: 279mm;
-        width: 176mm;
+        top: 192mm;
+        width: 263mm;
         height: 12mm;
       }
     }
     body { font-family: Helvetica, Arial, sans-serif; color: #213439; font-size: 8.7pt; line-height: 1.45; }
     h1, h2, h3, p { margin: 0; padding: 0; }
     table { width: 100%; }
-    .masthead { border-bottom: 1.6pt solid #1d6464; margin-bottom: 17pt; padding-bottom: 8pt; }
+    .masthead { border-bottom: 1.6pt solid #1d6464; margin-bottom: 10pt; padding-bottom: 8pt; }
     .masthead td { vertical-align: bottom; }
     .brand { color: #134c4b; font-size: 12pt; font-weight: bold; }
     .identity { color: #718184; font-size: 7pt; padding-top: 3pt; }
@@ -28,14 +28,14 @@
     .title { font-size: 25pt; line-height: 1.05; color: #1e3237; }
     .dek { color: #586c70; font-size: 9.2pt; padding-top: 8pt; padding-bottom: 13pt; }
     .document-state { font-size: 7.2pt; color: #855e2c; border-left: 2.5pt solid #b88c55; padding: 5pt 8pt; background-color: #faf7f0; }
-    .meta { border-top: 1pt solid #d3dddf; border-bottom: 1pt solid #d3dddf; margin: 13pt 0 14pt; }
-    .meta td { width: 50%; padding: 8pt 8pt 8pt 0; vertical-align: top; }
+    .meta { border-top: 1pt solid #d3dddf; border-bottom: 1pt solid #d3dddf; margin: 10pt 0; }
+    .meta td { width: 33.333%; padding: 6pt 8pt 6pt 0; vertical-align: top; }
     .meta .label { display: block; color: #758387; font-size: 7pt; padding-bottom: 3pt; }
     .meta .value { display: block; font-size: 10pt; color: #1e3438; font-weight: bold; }
     .meta .small { font-size: 8.2pt; font-weight: normal; }
     .identification { font-size: 8pt; color: #596b6e; padding-bottom: 10pt; }
     .identification strong { color: #1f3438; }
-    .reading-note { font-size: 8.3pt; color: #4c6266; padding: 9pt 0 10pt; }
+    .reading-note { font-size: 8.3pt; color: #4c6266; padding: 6pt 0 7pt; }
     .section-header { border-bottom: 1.2pt solid #1d6464; margin: 18pt 0 8pt; padding-bottom: 5pt; }
     .section-header td { vertical-align: baseline; }
     .section-number { width: 9%; font-size: 8.2pt; font-weight: bold; color: #1d6464; }
@@ -47,7 +47,14 @@
     .table .secondary { color: #6b7a7e; font-size: 7.3pt; }
     .table .attention { color: #8c512b; font-size: 7.1pt; font-weight: bold; }
     .table .value { font-weight: bold; font-size: 8pt; }
-    .table .rgb { color: #4b6063; font-size: 7.7pt; }
+    .lab-table { font-size: 8pt; }
+    .lab-table th { padding: 4pt; text-align: center; }
+    .lab-table td { padding: 4pt; }
+    .lab-table .lab-group { font-size: 8.5pt; background-color: #e6e8e8; }
+    .lab-table .lab-morphology { background-color: #deebda; }
+    .lab-table .lab-dimension { background-color: #fff2cc; }
+    .lab-table .lab-code { text-align: center; }
+    .lab-table .lab-number { text-align: right; }
     .empty { border-left: 2pt solid #93a9a9; background: #f0f4f3; padding: 11pt; color: #5c6e71; }
     .summary { border: 1pt solid #d6e0e0; margin-top: 10pt; }
     .summary td { width: 25%; padding: 10pt 9pt; vertical-align: top; border-right: 0.5pt solid #d6e0e0; }
@@ -84,7 +91,7 @@
 <body>
   <div id="pie_documento">
     microplastscan.online &nbsp; | &nbsp; Dataset #{{ dataset_id|default:"—" }} &nbsp; | &nbsp;
-    Emitido {{ fecha_emision }} &nbsp; | &nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
+    {% if seleccion_parcial %}Selección parcial &nbsp; | &nbsp; {% endif %}Emitido {{ fecha_emision }} &nbsp; | &nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
   </div>
 
   <table class="masthead" role="presentation">
@@ -104,6 +111,9 @@
   <h1 class="title">Reporte de detecciones</h1>
   <p class="dek">Caracterización morfológica y visual de partículas detectadas en imágenes de la muestra {{ codigo }}.</p>
   <p class="document-state">Resultado generado por visión computacional. Requiere validación experta; no constituye identificación química del polímero.</p>
+  {% if seleccion_parcial %}
+  <p class="document-state"><strong>Selección parcial · {{ total_particulas }} detección(es) seleccionada(s).</strong> Este documento contiene un subconjunto de las detecciones del lote. Las tablas, estadísticas y marcas de las imágenes corresponden únicamente a las partículas elegidas; no representan el total del lote.</p>
+  {% endif %}
 
   <table class="meta" role="presentation">
     <tr>
@@ -112,14 +122,12 @@
         {% if dataset_id %}#{{ dataset_id }}{% else %}No identificado{% endif %}
         {% if dataset_nombre %}<span class="small"> · {{ dataset_nombre }}</span>{% endif %}
       </span></td>
-    </tr>
-    <tr>
       <td><span class="label">PUNTO DE MONITOREO</span><span class="value">{{ punto }}</span></td>
-      <td><span class="label">FECHA DE COLECTA</span><span class="value">{{ fecha_colecta }}</span></td>
     </tr>
     <tr>
+      <td><span class="label">FECHA DE COLECTA</span><span class="value">{{ fecha_colecta }}</span></td>
       <td><span class="label">COORDENADAS (LAT / LON)</span><span class="value small">{{ coordenadas|default:"No registradas" }}</span></td>
-      <td><span class="label">IMÁGENES DEL LOTE</span><span class="value">{{ total_imagenes }}
+      <td><span class="label">{% if seleccion_parcial %}IMÁGENES DE LA SELECCIÓN{% else %}IMÁGENES DEL LOTE{% endif %}</span><span class="value">{{ total_imagenes }}
         <span class="small"> · {{ imagenes_completadas }} completadas{% if imagenes_pendientes %}, {{ imagenes_pendientes }} pendientes{% endif %}{% if imagenes_fallidas %}, {{ imagenes_fallidas }} con error{% endif %}</span>
       </span></td>
     </tr>
@@ -135,37 +143,53 @@
     <tr><td class="section-number">01</td><td class="section-title">Detalle de detecciones</td>
       <td class="section-aside">{{ total_particulas }} registros</td></tr>
   </table>
-  <p class="reading-note">Relación de partículas registradas por el modelo. El número de imagen corresponde al orden de análisis dentro de este lote; las mediciones están sujetas a la escala utilizada durante la inferencia.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} Una fila por partícula, con cantidad 1. Linea y Cuadrado proceden del nombre original de laboratorio registrado; no del ordinal de casilla YOLO. Los IDs de cada imagen y las detecciones que requieren revisión se detallan en la sección 03.</p>
   {% if filas %}
-  <table class="table" repeat="1">
-    <thead><tr>
-      <th width="10%">ID</th>
-      <th width="11%">Imagen</th>
-      <th width="16%">Forma</th>
-      <th width="19%">Área (µm²*)</th>
-      <th width="22%">Longitud caja (µm*)</th>
-      <th width="22%">Color RGB</th>
-    </tr></thead>
+  <table class="table lab-table" repeat="2">
+    <thead>
+    <tr>
+      <th class="lab-group" colspan="2" width="13%">Posición</th>
+      <th class="lab-group" width="7%">Conteo</th>
+      <th class="lab-group lab-morphology" colspan="7" width="80%">Morfologia</th>
+    </tr>
+    <tr>
+      <th width="6%">Linea</th>
+      <th width="7%">Cuadrado</th>
+      <th width="7%">Cantidad</th>
+      <th width="12%">Tipo</th>
+      <th width="11%">Color</th>
+      <th class="lab-dimension" width="13%">Altura total µm</th>
+      <th class="lab-dimension" width="12%">Diametro µm</th>
+      <th width="12%">Volumen cm3</th>
+      <th width="10%">Diametro en mm</th>
+      <th width="10%">altura en mm</th>
+    </tr>
+    </thead>
     <tbody>
     {% for fila in filas %}
       <tr>
-        <td class="value">#{{ fila.id }}</td>
-        <td>{{ fila.imagen }}</td>
-        <td>{{ fila.forma }}{% if fila.confianza_baja %}<br/><span class="attention">Revisar</span>{% endif %}</td>
-        <td>{{ fila.area }}<br/><span class="secondary">{{ fila.origen_area }}</span></td>
-        <td>{{ fila.longitud }}</td>
-        <td class="rgb">{{ fila.rgb }}</td>
+        <td class="lab-code">{{ fila.linea }}</td>
+        <td class="lab-code">{{ fila.cuadrado }}</td>
+        <td class="lab-code">{{ fila.cantidad }}</td>
+        <td class="value">{{ fila.tipo }}</td>
+        <td>{{ fila.color }}</td>
+        <td class="lab-number">{{ fila.altura_total_um }}</td>
+        <td class="lab-number">{{ fila.diametro_um }}</td>
+        <td class="lab-number">{{ fila.volumen_cm3 }}</td>
+        <td class="lab-number">{{ fila.diametro_mm }}</td>
+        <td class="lab-number">{{ fila.altura_mm }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  <p class="caption">Altura total y Diametro son, respectivamente, el lado mayor y menor de la caja delimitadora calibrada en µm, aproximaciones 2D. Las columnas en mm se obtienen dividiendo entre 1000. «—» indica dato no determinado: sin escala válida no se calculan dimensiones; sin nombre original identificable no se asignan Linea ni Cuadrado. Volumen cm3 queda sin determinar porque no existe una medición 3D validada.</p>
   {% else %}
-  <p class="empty">No se registraron detecciones en las imágenes incluidas. Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
+  <p class="empty">{% if seleccion_parcial %}No hay detecciones seleccionadas para este documento.{% else %}No se registraron detecciones en las imágenes incluidas.{% endif %} Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
   {% endif %}
 
   <table class="section-header" role="presentation">
     <tr><td class="section-number">02</td><td class="section-title">Resumen cuantitativo</td>
-      <td class="section-aside">Conjunto completo del lote</td></tr>
+      <td class="section-aside">{% if seleccion_parcial %}Solo detecciones seleccionadas{% else %}Conjunto completo del lote{% endif %}</td></tr>
   </table>
   <table class="summary" role="presentation">
     <tr>
@@ -209,13 +233,14 @@
     <tr><td class="section-number">03</td><td class="section-title">Registro visual</td>
       <td class="section-aside">{{ total_imagenes }} imagen(es)</td></tr>
   </table>
-  <p class="reading-note">Vistas de referencia incorporadas desde el almacenamiento del análisis, sin enlaces a medios privados. Cuando existe resultado anotado se usa como vista preferente.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Vistas generadas sobre la imagen original con marcas únicamente de las partículas seleccionadas, identificadas por su ID. Se dibuja la máscara almacenada si existe; en los demás casos, solo la caja de detección. Si falta el original, se indica que la imagen no está disponible.{% else %}Vistas de referencia incorporadas desde el almacenamiento del análisis, sin enlaces a medios privados. Cuando existe resultado anotado se usa como vista preferente.{% endif %}</p>
   <table class="imagetable" role="presentation">
     {% for imagen in imagenes %}
       {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
       <td>
         <p class="image-index">FIG. {{ imagen.indice|stringformat:"02d" }}</p>
         <p class="image-label">Análisis #{{ imagen.id }} &nbsp; / &nbsp; {{ imagen.total }} detecciones</p>
+        <p class="image-meta">Archivo de laboratorio: {{ imagen.nombre_original|default:"No registrado" }}</p>
         <p class="image-meta">Partículas: {{ imagen.modelo }} &nbsp; · &nbsp; {{ imagen.canal }}<br/>{{ imagen.estado }} &nbsp; · &nbsp; {{ imagen.fecha }}<br/>Casillas: {{ imagen.modelo_casillas }} &nbsp; · &nbsp; {{ imagen.estado_casillas }}</p>
         {% if imagen.vista %}<img class="image" src="{{ imagen.vista }}" alt="Vista del análisis {{ imagen.id }}" />
         {% else %}<p class="empty">Imagen no disponible.</p>{% endif %}
@@ -225,8 +250,13 @@
     {% endfor %}
   </table>
 
-  <h3 class="subsection-title">03.1 &nbsp; Casillas detectadas por imagen</h3>
+  {% for imagen in imagenes %}
+  <p class="caption"><strong>Imagen {{ imagen.indice }} / análisis #{{ imagen.id }} · IDs de partículas:</strong> {{ imagen.ids_particulas|default:"Sin detecciones" }}.{% if imagen.ids_revision %}<br/><strong>Revisar (confianza &lt; 0,40):</strong> {{ imagen.ids_revision }}.{% endif %}</p>
+  {% endfor %}
+
+  <h3 class="subsection-title">03.1 &nbsp; {% if seleccion_parcial %}Casillas con partículas seleccionadas por imagen{% else %}Casillas detectadas por imagen{% endif %}</h3>
   <p class="reading-note">Trazabilidad del segundo detector por análisis. «Casilla 1», «Casilla 2», etc. son ordinales del modelo YOLO. El código físico de línea y cuadrante aparece por separado únicamente si está identificado en el nombre original del archivo; no existe correspondencia automática entre ambos códigos. Las cajas se expresan en píxeles de la imagen original.</p>
+  {% if seleccion_parcial %}<p class="caption">Las casillas y sus recuentos incluyen únicamente partículas seleccionadas que cumplen la regla del 50 %. El estado y la versión del detector auxiliar conservan la trazabilidad de la inferencia original.</p>{% endif %}
   <table class="auxiliary-table" repeat="1">
     <thead><tr>
       <th width="19%">Imagen / análisis</th>
@@ -269,7 +299,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="empty">No se registraron casillas para las imágenes incluidas. Consulte el estado de cada análisis: «No configurado», «Sin detecciones» y «Error auxiliar» tienen significados diferentes.</p>
+  <p class="empty">{% if seleccion_parcial %}No hay casillas con partículas seleccionadas que cumplan la regla del 50 %.{% else %}No se registraron casillas para las imágenes incluidas.{% endif %} Consulte el estado de cada análisis: «No configurado», «Sin detecciones» y «Error auxiliar» tienen significados diferentes.</p>
   {% endif %}
   <p class="caption">Se contabiliza una partícula en una casilla solo si al menos el 50 % de su cuerpo cae dentro de ella. Se usa la máscara de segmentación si existe o la caja delimitadora en caso contrario. Una detección con más de la mitad fuera no suma en esa casilla y conserva su registro para trazabilidad. La confianza pertenece al detector auxiliar de casillas.</p>
 
@@ -314,12 +344,12 @@
   </table>
   <table class="technical-notes" role="presentation">
     <tr><td class="term">Identificación</td><td>La forma (por ejemplo, fibra o fragmento) se estima con el modelo de visión computacional. La confirmación del material requiere un método analítico complementario; este informe no la acredita.</td></tr>
-    <tr><td class="term">Dimensiones*</td><td>El área corresponde a la máscara de segmentación cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja delimitadora en los demás casos. La longitud de caja equivale al lado mayor de la caja multiplicado por la escala almacenada; no es la longitud real de una fibra.</td></tr>
+    <tr><td class="term">Dimensiones*</td><td>Altura total µm equivale al lado mayor de la caja delimitadora multiplicado por la escala almacenada; Diametro µm equivale al lado menor. Ambos son aproximaciones 2D, no la longitud real de una fibra ni su diámetro tridimensional. Diametro en mm = Diametro µm / 1000; altura en mm = Altura total µm / 1000. El área del resumen corresponde a la máscara cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja en los demás casos.</td></tr>
     <tr><td class="term">Calibración*</td><td>Los tamaños dependen de la escala en µm por píxel configurada durante la inferencia. {% if sin_calibracion %}{{ sin_calibracion }} detección(es) no registraron escala individual, por lo que no se presenta longitud calculada para ellas.{% else %}Las detecciones incluidas tienen una escala individual registrada.{% endif %} No se ha certificado aquí la exactitud metrológica.</td></tr>
     <tr><td class="term">Color y confianza</td><td>El RGB se estima a partir de los píxeles segmentados cuando hay máscara; cuando solo existe caja, la lectura es aproximada y susceptible a contaminación del fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
     <tr><td class="term">Volumen geométrico*</td><td>Se distingue el volumen medido de cualquier estimación por geometría. La aplicación no rellena automáticamente volúmenes 3D sin calibración, hipótesis de forma verificable, mediciones suficientes y método documentado. Las columnas vacías o «—» significan «No determinado».</td></tr>
     <tr><td class="term">Casillas auxiliares</td><td>El detector fijo de casillas se ejecuta después del detector de partículas. Para contar una partícula en una casilla se exige que al menos el 50 % del área de su cuerpo esté dentro de la casilla, usando la máscara cuando existe y la caja de detección como aproximación en los otros casos. Si más de la mitad queda fuera, la partícula se excluye del conteo de esa casilla. Ante varias casillas elegibles se prioriza el mayor porcentaje incluido. Las etiquetas son ordinales dentro de la imagen. Si el detector auxiliar falla, las partículas detectadas por el modelo principal se conservan.</td></tr>
-    <tr><td class="term">Alcance del conteo</td><td>Las cifras se refieren únicamente a las imágenes incluidas en este dataset. No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
+    <tr><td class="term">Alcance del conteo</td><td>{% if seleccion_parcial %}Las cifras corresponden únicamente al subconjunto de partículas seleccionadas para este documento y no al total del dataset.{% else %}Las cifras se refieren únicamente a las imágenes incluidas en este dataset.{% endif %} No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
   </table>
   {% if observaciones %}<p class="remarks"><strong>Observaciones registradas en la muestra:</strong> {{ observaciones }}</p>{% endif %}
   <p class="closing">Documento generado automáticamente por microplastscan a partir de los registros del sistema. Se recomienda conservar las imágenes originales, la versión del modelo y la información de calibración para trazabilidad y revisión.</p>

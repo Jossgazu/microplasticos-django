@@ -384,9 +384,14 @@ class IntegracionCasillasTests(APIBaseTestCase):
                 exportado = self.client.get('/api/v1/resultados/exportar/', {
                     'analisis': analisis.pk, 'formato': formato,
                 })
-                filas = list(csv.DictReader(io.StringIO(
+                contenido = io.StringIO(
                     b''.join(exportado.streaming_content).decode('utf-8-sig'),
-                ), delimiter=';'))
+                )
+                if formato == 'laboratorio':
+                    self.assertEqual(next(csv.reader(contenido, delimiter=';')), [
+                        'Posición', '', 'Conteo', 'Morfologia', '', '', '', '', '', '',
+                    ])
+                filas = list(csv.DictReader(contenido, delimiter=';'))
                 self.assertEqual([fila['Cantidad'] for fila in filas], cantidades)
                 if casillas_esperadas is not None:
                     self.assertEqual(
