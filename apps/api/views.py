@@ -23,6 +23,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -1080,10 +1081,12 @@ class ResultadosExportarPdfView(StandardAPIView):
 
         return self._respuesta_informe(analisis)
 
-    def _respuesta_informe(self, analisis, *, id_lote=None):
+    def _respuesta_informe(self, analisis, *, id_lote=None, particula_ids=None,
+                           nombre_archivo=None):
+        opciones = {"particula_ids": particula_ids} if particula_ids is not None else {}
         if self.formato == "html":
             try:
-                respuesta = HttpResponse(html_informe(analisis), content_type="text/html; charset=utf-8")
+                respuesta = HttpResponse(html_informe(analisis, **opciones), content_type="text/html; charset=utf-8")
             except Exception:
                 logger.exception("Error al preparar vista previa de informe")
                 return self.error("No se pudo preparar el informe.", status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -1092,15 +1095,16 @@ class ResultadosExportarPdfView(StandardAPIView):
             )
         else:
             try:
-                pdf = generar_pdf(analisis)
+                pdf = generar_pdf(analisis, **opciones)
             except Exception:
                 logger.exception("Error al generar informe PDF")
                 return self.error("No se pudo generar el PDF.", status=status.HTTP_503_SERVICE_UNAVAILABLE)
             respuesta = HttpResponse(pdf, content_type="application/pdf")
             codigo = slugify(analisis[0].fk_muestra.codigo)[:65] or "muestra"
             sufijo = f"-dataset-{id_lote}" if id_lote is not None else ""
+            nombre_archivo = nombre_archivo or f"microplastscan-reporte-{codigo}{sufijo}.pdf"
             respuesta["Content-Disposition"] = (
-                f'attachment; filename="microplastscan-reporte-{codigo}{sufijo}.pdf"'
+                f'attachment; filename="{nombre_archivo}"'
             )
 
         respuesta["Cache-Control"] = "private, no-store"
@@ -1537,6 +1541,122 @@ class ResultadosExportarView(StandardAPIView):
                     conteos[casilla_id] if casilla_id is not None else "",
                 ]
             )
+
+
+class DatasetExportarSeleccionView(ResultadosExportarPdfView):
+    """Exporta una selección explícita y autorizada de un único lote."""
+
+    http_method_names = ["post", "options"]
+    parser_classes = [JSONParser]
+    content_negotiation_class = DocumentoContentNegotiation
+    MAX_PARTICULAS = 10000
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        summary="Exportar detecciones seleccionadas de un dataset en CSV o PDF",
+        operation_id="datasets_analisis_exportar_seleccion",
+        parameters=[],
+        request={"application/json": {
+            "type": "object",
+            "required": ["formato", "particula_ids"],
+            "additionalProperties": False,
+            "properties": {
+                "formato": {"type": "string", "enum": ["csv", "pdf"]},
+                "particula_ids": {
+                    "type": "array", "minItems": 1, "maxItems": MAX_PARTICULAS,
+                    "uniqueItems": True,
+                    "items": {"type": "integer", "minimum": 1},
+                },
+            },
+        }},
+        responses={
+            (200, "text/csv"): OpenApiTypes.BINARY,
+            (200, "application/pdf"): OpenApiTypes.BINARY,
+            400: None, 404: None, 503: None,
+        },
+    )
+    def post(self, request, pk):
+        datos = request.data
+        if not isinstance(datos, dict) or set(datos) != {"formato", "particula_ids"}:
+            return self.error(
+                "Se esperaba un objeto JSON con formato y particula_ids.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        formato = datos["formato"]
+        if formato not in ("csv", "pdf"):
+            return self.error("formato debe ser csv o pdf.", status=status.HTTP_400_BAD_REQUEST)
+        ids = datos["particula_ids"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= self.MAX_PARTICULAS:
+            return self.error(
+                f"particula_ids debe contener entre 1 y {self.MAX_PARTICULAS} IDs.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if any(type(id_particula) is not int or id_particula <= 0 for id_particula in ids):
+            return self.error(
+                "particula_ids debe contener enteros positivos, sin booleanos.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(set(ids)) != len(ids):
+            return self.error(
+                "particula_ids no debe contener IDs duplicados.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        lotes = Dataset.objects.filter(fk_muestra__isnull=False)
+        if not puede_consultar_analisis_ajeno(request.user):
+            lotes = lotes.filter(fk_usuario=request.user)
+        lote = get_object_or_404(lotes, pk=pk)
+        # Un entero JSON mayor que el rango SQL no puede identificar una fila.
+        # Evitar que el adaptador de la base de datos lo convierta en un error 500.
+        if any(id_particula > 2**63 - 1 for id_particula in ids):
+            return self.error("Detecciones no encontradas.", status=status.HTTP_404_NOT_FOUND)
+        visibles = Analisis.objects.filter(
+            fk_dataset=lote, fk_muestra_id=lote.fk_muestra_id,
+            fk_usuario_id=lote.fk_usuario_id,
+        )
+        particulas = Particula.objects.filter(
+            pk__in=ids, fk_analisis__in=visibles,
+        ).select_related("fk_analisis", "fk_analisis__fk_muestra").order_by(
+            "fk_analisis_id", "id_particula",
+        )
+        seleccion = list(particulas.values_list("pk", "fk_analisis_id"))
+        # Fallar como conjunto: no revelar qué ID falta ni exportar una parte.
+        if len(seleccion) != len(ids):
+            return self.error("Detecciones no encontradas.", status=status.HTTP_404_NOT_FOUND)
+        ids_analisis = {id_analisis for _, id_analisis in seleccion}
+        if formato == "csv":
+            nombre_base = ResultadosExportarView._nombre_csv(
+                request, analisis_ids=ids_analisis,
+            )[:-4]
+            nombre_archivo = f"{nombre_base}_seleccion-{len(ids)}.csv"
+            respuesta = StreamingHttpResponse(
+                ResultadosExportarView()._filas(particulas),
+                content_type="text/csv; charset=utf-8",
+            )
+            respuesta["Content-Disposition"] = f'attachment; filename="{nombre_archivo}"'
+            respuesta["Cache-Control"] = "private, no-store"
+            respuesta["X-Content-Type-Options"] = "nosniff"
+            return respuesta
+
+        # Todas las partículas equivalen al PDF legacy, incluidas las imágenes
+        # sin detecciones y la elección habitual de sus miniaturas.
+        ids_pdf = None
+        if Particula.objects.filter(fk_analisis__in=visibles).count() != len(ids):
+            visibles = visibles.filter(pk__in=ids_analisis)
+            ids_pdf = set(ids)
+        analisis = list(visibles.select_related(
+            "fk_muestra",
+        ).prefetch_related("particulas", "casillas", "archivos_media").order_by("id_analisis"))
+        nombre_pdf = None
+        if ids_pdf is not None:
+            codigo = slugify(analisis[0].fk_muestra.codigo)[:65] or "muestra"
+            nombre_pdf = (
+                f"microplastscan-reporte-{codigo}-dataset-{lote.pk}-seleccion-{len(ids)}.pdf"
+            )
+        return self._respuesta_informe(
+            analisis, id_lote=lote.pk, particula_ids=ids_pdf,
+            nombre_archivo=nombre_pdf,
+        )
 
 
 class UsuarioAdminListCreateView(StandardAPIView):

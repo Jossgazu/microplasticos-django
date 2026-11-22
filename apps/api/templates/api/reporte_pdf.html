@@ -84,7 +84,7 @@
 <body>
   <div id="pie_documento">
     microplastscan.online &nbsp; | &nbsp; Dataset #{{ dataset_id|default:"—" }} &nbsp; | &nbsp;
-    Emitido {{ fecha_emision }} &nbsp; | &nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
+    {% if seleccion_parcial %}Selección parcial &nbsp; | &nbsp; {% endif %}Emitido {{ fecha_emision }} &nbsp; | &nbsp; Página <pdf:pagenumber /> de <pdf:pagecount />
   </div>
 
   <table class="masthead" role="presentation">
@@ -104,6 +104,9 @@
   <h1 class="title">Reporte de detecciones</h1>
   <p class="dek">Caracterización morfológica y visual de partículas detectadas en imágenes de la muestra {{ codigo }}.</p>
   <p class="document-state">Resultado generado por visión computacional. Requiere validación experta; no constituye identificación química del polímero.</p>
+  {% if seleccion_parcial %}
+  <p class="document-state"><strong>Selección parcial · {{ total_particulas }} detección(es) seleccionada(s).</strong> Este documento contiene un subconjunto de las detecciones del lote. Las tablas, estadísticas y marcas de las imágenes corresponden únicamente a las partículas elegidas; no representan el total del lote.</p>
+  {% endif %}
 
   <table class="meta" role="presentation">
     <tr>
@@ -119,7 +122,7 @@
     </tr>
     <tr>
       <td><span class="label">COORDENADAS (LAT / LON)</span><span class="value small">{{ coordenadas|default:"No registradas" }}</span></td>
-      <td><span class="label">IMÁGENES DEL LOTE</span><span class="value">{{ total_imagenes }}
+      <td><span class="label">{% if seleccion_parcial %}IMÁGENES DE LA SELECCIÓN{% else %}IMÁGENES DEL LOTE{% endif %}</span><span class="value">{{ total_imagenes }}
         <span class="small"> · {{ imagenes_completadas }} completadas{% if imagenes_pendientes %}, {{ imagenes_pendientes }} pendientes{% endif %}{% if imagenes_fallidas %}, {{ imagenes_fallidas }} con error{% endif %}</span>
       </span></td>
     </tr>
@@ -135,7 +138,7 @@
     <tr><td class="section-number">01</td><td class="section-title">Detalle de detecciones</td>
       <td class="section-aside">{{ total_particulas }} registros</td></tr>
   </table>
-  <p class="reading-note">Relación de partículas registradas por el modelo. El número de imagen corresponde al orden de análisis dentro de este lote; las mediciones están sujetas a la escala utilizada durante la inferencia.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} El número de imagen corresponde al orden de análisis dentro de este lote; las mediciones están sujetas a la escala utilizada durante la inferencia.</p>
   {% if filas %}
   <table class="table" repeat="1">
     <thead><tr>
@@ -160,12 +163,12 @@
     </tbody>
   </table>
   {% else %}
-  <p class="empty">No se registraron detecciones en las imágenes incluidas. Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
+  <p class="empty">{% if seleccion_parcial %}No hay detecciones seleccionadas para este documento.{% else %}No se registraron detecciones en las imágenes incluidas.{% endif %} Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
   {% endif %}
 
   <table class="section-header" role="presentation">
     <tr><td class="section-number">02</td><td class="section-title">Resumen cuantitativo</td>
-      <td class="section-aside">Conjunto completo del lote</td></tr>
+      <td class="section-aside">{% if seleccion_parcial %}Solo detecciones seleccionadas{% else %}Conjunto completo del lote{% endif %}</td></tr>
   </table>
   <table class="summary" role="presentation">
     <tr>
@@ -209,7 +212,7 @@
     <tr><td class="section-number">03</td><td class="section-title">Registro visual</td>
       <td class="section-aside">{{ total_imagenes }} imagen(es)</td></tr>
   </table>
-  <p class="reading-note">Vistas de referencia incorporadas desde el almacenamiento del análisis, sin enlaces a medios privados. Cuando existe resultado anotado se usa como vista preferente.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Vistas generadas sobre la imagen original con marcas únicamente de las partículas seleccionadas, identificadas por su ID. Se dibuja la máscara almacenada si existe; en los demás casos, solo la caja de detección. Si falta el original, se indica que la imagen no está disponible.{% else %}Vistas de referencia incorporadas desde el almacenamiento del análisis, sin enlaces a medios privados. Cuando existe resultado anotado se usa como vista preferente.{% endif %}</p>
   <table class="imagetable" role="presentation">
     {% for imagen in imagenes %}
       {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
@@ -226,8 +229,9 @@
     {% endfor %}
   </table>
 
-  <h3 class="subsection-title">03.1 &nbsp; Casillas detectadas por imagen</h3>
+  <h3 class="subsection-title">03.1 &nbsp; {% if seleccion_parcial %}Casillas con partículas seleccionadas por imagen{% else %}Casillas detectadas por imagen{% endif %}</h3>
   <p class="reading-note">Trazabilidad del segundo detector por análisis. «Casilla 1», «Casilla 2», etc. son ordinales del modelo YOLO. El código físico de línea y cuadrante aparece por separado únicamente si está identificado en el nombre original del archivo; no existe correspondencia automática entre ambos códigos. Las cajas se expresan en píxeles de la imagen original.</p>
+  {% if seleccion_parcial %}<p class="caption">Las casillas y sus recuentos incluyen únicamente partículas seleccionadas que cumplen la regla del 50 %. El estado y la versión del detector auxiliar conservan la trazabilidad de la inferencia original.</p>{% endif %}
   <table class="auxiliary-table" repeat="1">
     <thead><tr>
       <th width="19%">Imagen / análisis</th>
@@ -270,7 +274,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="empty">No se registraron casillas para las imágenes incluidas. Consulte el estado de cada análisis: «No configurado», «Sin detecciones» y «Error auxiliar» tienen significados diferentes.</p>
+  <p class="empty">{% if seleccion_parcial %}No hay casillas con partículas seleccionadas que cumplan la regla del 50 %.{% else %}No se registraron casillas para las imágenes incluidas.{% endif %} Consulte el estado de cada análisis: «No configurado», «Sin detecciones» y «Error auxiliar» tienen significados diferentes.</p>
   {% endif %}
   <p class="caption">Se contabiliza una partícula en una casilla solo si al menos el 50 % de su cuerpo cae dentro de ella. Se usa la máscara de segmentación si existe o la caja delimitadora en caso contrario. Una detección con más de la mitad fuera no suma en esa casilla y conserva su registro para trazabilidad. La confianza pertenece al detector auxiliar de casillas.</p>
 
@@ -320,7 +324,7 @@
     <tr><td class="term">Color y confianza</td><td>El RGB se estima a partir de los píxeles segmentados cuando hay máscara; cuando solo existe caja, la lectura es aproximada y susceptible a contaminación del fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
     <tr><td class="term">Volumen geométrico*</td><td>Se distingue el volumen medido de cualquier estimación por geometría. La aplicación no rellena automáticamente volúmenes 3D sin calibración, hipótesis de forma verificable, mediciones suficientes y método documentado. Las columnas vacías o «—» significan «No determinado».</td></tr>
     <tr><td class="term">Casillas auxiliares</td><td>El detector fijo de casillas se ejecuta después del detector de partículas. Para contar una partícula en una casilla se exige que al menos el 50 % del área de su cuerpo esté dentro de la casilla, usando la máscara cuando existe y la caja de detección como aproximación en los otros casos. Si más de la mitad queda fuera, la partícula se excluye del conteo de esa casilla. Ante varias casillas elegibles se prioriza el mayor porcentaje incluido. Las etiquetas son ordinales dentro de la imagen. Si el detector auxiliar falla, las partículas detectadas por el modelo principal se conservan.</td></tr>
-    <tr><td class="term">Alcance del conteo</td><td>Las cifras se refieren únicamente a las imágenes incluidas en este dataset. No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
+    <tr><td class="term">Alcance del conteo</td><td>{% if seleccion_parcial %}Las cifras corresponden únicamente al subconjunto de partículas seleccionadas para este documento y no al total del dataset.{% else %}Las cifras se refieren únicamente a las imágenes incluidas en este dataset.{% endif %} No deben interpretarse como partículas por volumen de aire ni extrapolarse a otros puntos de muestreo sin información adicional.</td></tr>
   </table>
   {% if observaciones %}<p class="remarks"><strong>Observaciones registradas en la muestra:</strong> {{ observaciones }}</p>{% endif %}
   <p class="closing">Documento generado automáticamente por microplastscan a partir de los registros del sistema. Se recomienda conservar las imágenes originales, la versión del modelo y la información de calibración para trazabilidad y revisión.</p>

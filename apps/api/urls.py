@@ -7,6 +7,7 @@ from .views import (
     AnalisisListCreateView,
     AnalisisReporteView,
     CerrarSesionView,
+    DatasetExportarSeleccionView,
     DatasetListCreateView,
     DatasetReportePdfView,
     DatasetsAnalisisDetailView,
@@ -47,6 +48,11 @@ urlpatterns = [
     path("muestras/<int:pk>/", MuestraDetailView.as_view(), name="muestras-detail"),
     path("datasets-analisis/", DatasetsAnalisisListView.as_view(), name="datasets-analisis"),
     path("datasets-analisis/<int:pk>/", DatasetsAnalisisDetailView.as_view(), name="datasets-analisis-detail"),
+    path(
+        "datasets-analisis/<int:pk>/exportar/",
+        DatasetExportarSeleccionView.as_view(),
+        name="datasets-analisis-exportar",
+    ),
     path(
         "datasets-analisis/<int:pk>/reporte/pdf/",
         DatasetReportePdfView.as_view(),
