@@ -6,20 +6,20 @@
   <style type="text/css">
     /* xhtml2pdf: estructura editorial construida con tablas, sin CSS Grid. */
     @page {
-      size: A4 portrait;
+      size: A4 landscape;
       margin: 19mm 17mm 19mm 17mm;
       @frame pie {
         -pdf-frame-content: pie_documento;
         left: 17mm;
-        top: 279mm;
-        width: 176mm;
+        top: 192mm;
+        width: 263mm;
         height: 12mm;
       }
     }
     body { font-family: Helvetica, Arial, sans-serif; color: #213439; font-size: 8.7pt; line-height: 1.45; }
     h1, h2, h3, p { margin: 0; padding: 0; }
     table { width: 100%; }
-    .masthead { border-bottom: 1.6pt solid #1d6464; margin-bottom: 17pt; padding-bottom: 8pt; }
+    .masthead { border-bottom: 1.6pt solid #1d6464; margin-bottom: 10pt; padding-bottom: 8pt; }
     .masthead td { vertical-align: bottom; }
     .brand { color: #134c4b; font-size: 12pt; font-weight: bold; }
     .identity { color: #718184; font-size: 7pt; padding-top: 3pt; }
@@ -28,14 +28,14 @@
     .title { font-size: 25pt; line-height: 1.05; color: #1e3237; }
     .dek { color: #586c70; font-size: 9.2pt; padding-top: 8pt; padding-bottom: 13pt; }
     .document-state { font-size: 7.2pt; color: #855e2c; border-left: 2.5pt solid #b88c55; padding: 5pt 8pt; background-color: #faf7f0; }
-    .meta { border-top: 1pt solid #d3dddf; border-bottom: 1pt solid #d3dddf; margin: 13pt 0 14pt; }
-    .meta td { width: 50%; padding: 8pt 8pt 8pt 0; vertical-align: top; }
+    .meta { border-top: 1pt solid #d3dddf; border-bottom: 1pt solid #d3dddf; margin: 10pt 0; }
+    .meta td { width: 33.333%; padding: 6pt 8pt 6pt 0; vertical-align: top; }
     .meta .label { display: block; color: #758387; font-size: 7pt; padding-bottom: 3pt; }
     .meta .value { display: block; font-size: 10pt; color: #1e3438; font-weight: bold; }
     .meta .small { font-size: 8.2pt; font-weight: normal; }
     .identification { font-size: 8pt; color: #596b6e; padding-bottom: 10pt; }
     .identification strong { color: #1f3438; }
-    .reading-note { font-size: 8.3pt; color: #4c6266; padding: 9pt 0 10pt; }
+    .reading-note { font-size: 8.3pt; color: #4c6266; padding: 6pt 0 7pt; }
     .section-header { border-bottom: 1.2pt solid #1d6464; margin: 18pt 0 8pt; padding-bottom: 5pt; }
     .section-header td { vertical-align: baseline; }
     .section-number { width: 9%; font-size: 8.2pt; font-weight: bold; color: #1d6464; }
@@ -47,7 +47,12 @@
     .table .secondary { color: #6b7a7e; font-size: 7.3pt; }
     .table .attention { color: #8c512b; font-size: 7.1pt; font-weight: bold; }
     .table .value { font-weight: bold; font-size: 8pt; }
-    .table .rgb { color: #4b6063; font-size: 7.7pt; }
+    .lab-table { font-size: 8pt; }
+    .lab-table th { padding: 4pt; text-align: center; }
+    .lab-table td { padding: 4pt; }
+    .lab-table .lab-group { font-size: 8.5pt; background-color: #dfeae7; }
+    .lab-table .lab-code { text-align: center; }
+    .lab-table .lab-number { text-align: right; }
     .empty { border-left: 2pt solid #93a9a9; background: #f0f4f3; padding: 11pt; color: #5c6e71; }
     .summary { border: 1pt solid #d6e0e0; margin-top: 10pt; }
     .summary td { width: 25%; padding: 10pt 9pt; vertical-align: top; border-right: 0.5pt solid #d6e0e0; }
@@ -115,12 +120,10 @@
         {% if dataset_id %}#{{ dataset_id }}{% else %}No identificado{% endif %}
         {% if dataset_nombre %}<span class="small"> · {{ dataset_nombre }}</span>{% endif %}
       </span></td>
-    </tr>
-    <tr>
       <td><span class="label">PUNTO DE MONITOREO</span><span class="value">{{ punto }}</span></td>
-      <td><span class="label">FECHA DE COLECTA</span><span class="value">{{ fecha_colecta }}</span></td>
     </tr>
     <tr>
+      <td><span class="label">FECHA DE COLECTA</span><span class="value">{{ fecha_colecta }}</span></td>
       <td><span class="label">COORDENADAS (LAT / LON)</span><span class="value small">{{ coordenadas|default:"No registradas" }}</span></td>
       <td><span class="label">{% if seleccion_parcial %}IMÁGENES DE LA SELECCIÓN{% else %}IMÁGENES DEL LOTE{% endif %}</span><span class="value">{{ total_imagenes }}
         <span class="small"> · {{ imagenes_completadas }} completadas{% if imagenes_pendientes %}, {{ imagenes_pendientes }} pendientes{% endif %}{% if imagenes_fallidas %}, {{ imagenes_fallidas }} con error{% endif %}</span>
@@ -138,30 +141,46 @@
     <tr><td class="section-number">01</td><td class="section-title">Detalle de detecciones</td>
       <td class="section-aside">{{ total_particulas }} registros</td></tr>
   </table>
-  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} El número de imagen corresponde al orden de análisis dentro de este lote; las mediciones están sujetas a la escala utilizada durante la inferencia.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} Una fila por partícula, con cantidad 1. Linea y Cuadrado proceden del nombre original de laboratorio registrado; no del ordinal de casilla YOLO. El ID y el número de imagen bajo el tipo permiten rastrear cada detección en el lote.</p>
   {% if filas %}
-  <table class="table" repeat="1">
-    <thead><tr>
-      <th width="10%">ID</th>
-      <th width="11%">Imagen</th>
-      <th width="16%">Forma</th>
-      <th width="19%">Área (µm²*)</th>
-      <th width="22%">Longitud caja (µm*)</th>
-      <th width="22%">Color RGB</th>
-    </tr></thead>
+  <table class="table lab-table" repeat="2">
+    <thead>
+    <tr>
+      <th class="lab-group" colspan="2" width="13%">Posición</th>
+      <th class="lab-group" width="7%">Conteo</th>
+      <th class="lab-group" colspan="7" width="80%">Morfologia</th>
+    </tr>
+    <tr>
+      <th width="6%">Linea</th>
+      <th width="7%">Cuadrado</th>
+      <th width="7%">Cantidad</th>
+      <th width="12%">Tipo</th>
+      <th width="11%">Color</th>
+      <th width="13%">Altura total µm</th>
+      <th width="12%">Diametro µm</th>
+      <th width="12%">Volumen cm3</th>
+      <th width="10%">Diametro en mm</th>
+      <th width="10%">altura en mm</th>
+    </tr>
+    </thead>
     <tbody>
     {% for fila in filas %}
       <tr>
-        <td class="value">#{{ fila.id }}</td>
-        <td>{{ fila.imagen }}</td>
-        <td>{{ fila.forma }}{% if fila.confianza_baja %}<br/><span class="attention">Revisar</span>{% endif %}</td>
-        <td>{{ fila.area }}<br/><span class="secondary">{{ fila.origen_area }}</span></td>
-        <td>{{ fila.longitud }}</td>
-        <td class="rgb">{{ fila.rgb }}</td>
+        <td class="lab-code">{{ fila.linea }}</td>
+        <td class="lab-code">{{ fila.cuadrado }}</td>
+        <td class="lab-code">{{ fila.cantidad }}</td>
+        <td><span class="value">{{ fila.tipo }}</span><br/><span class="secondary">#{{ fila.id }} · Imagen {{ fila.imagen }}</span>{% if fila.confianza_baja %}<br/><span class="attention">Revisar</span>{% endif %}</td>
+        <td>{{ fila.color }}</td>
+        <td class="lab-number">{{ fila.altura_total_um }}</td>
+        <td class="lab-number">{{ fila.diametro_um }}</td>
+        <td class="lab-number">{{ fila.volumen_cm3 }}</td>
+        <td class="lab-number">{{ fila.diametro_mm }}</td>
+        <td class="lab-number">{{ fila.altura_mm }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  <p class="caption">Altura total y Diametro son, respectivamente, el lado mayor y menor de la caja delimitadora calibrada en µm, aproximaciones 2D. Las columnas en mm se obtienen dividiendo entre 1000. «—» indica dato no determinado: sin escala válida no se calculan dimensiones; sin nombre original identificable no se asignan Linea ni Cuadrado. Volumen cm3 queda sin determinar porque no existe una medición 3D validada.</p>
   {% else %}
   <p class="empty">{% if seleccion_parcial %}No hay detecciones seleccionadas para este documento.{% else %}No se registraron detecciones en las imágenes incluidas.{% endif %} Esto no equivale a confirmar ausencia de microplásticos en la muestra.</p>
   {% endif %}
@@ -319,7 +338,7 @@
   </table>
   <table class="technical-notes" role="presentation">
     <tr><td class="term">Identificación</td><td>La forma (por ejemplo, fibra o fragmento) se estima con el modelo de visión computacional. La confirmación del material requiere un método analítico complementario; este informe no la acredita.</td></tr>
-    <tr><td class="term">Dimensiones*</td><td>El área corresponde a la máscara de segmentación cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja delimitadora en los demás casos. La longitud de caja equivale al lado mayor de la caja multiplicado por la escala almacenada; no es la longitud real de una fibra.</td></tr>
+    <tr><td class="term">Dimensiones*</td><td>Altura total µm equivale al lado mayor de la caja delimitadora multiplicado por la escala almacenada; Diametro µm equivale al lado menor. Ambos son aproximaciones 2D, no la longitud real de una fibra ni su diámetro tridimensional. Diametro en mm = Diametro µm / 1000; altura en mm = Altura total µm / 1000. El área del resumen corresponde a la máscara cuando está disponible ({{ total_mascaras }} detecciones con color basado en máscara) o a la caja en los demás casos.</td></tr>
     <tr><td class="term">Calibración*</td><td>Los tamaños dependen de la escala en µm por píxel configurada durante la inferencia. {% if sin_calibracion %}{{ sin_calibracion }} detección(es) no registraron escala individual, por lo que no se presenta longitud calculada para ellas.{% else %}Las detecciones incluidas tienen una escala individual registrada.{% endif %} No se ha certificado aquí la exactitud metrológica.</td></tr>
     <tr><td class="term">Color y confianza</td><td>El RGB se estima a partir de los píxeles segmentados cuando hay máscara; cuando solo existe caja, la lectura es aproximada y susceptible a contaminación del fondo. El umbral 0,40 señala detecciones de menor puntuación para revisión; la confianza del modelo no equivale a una probabilidad calibrada de composición.</td></tr>
     <tr><td class="term">Volumen geométrico*</td><td>Se distingue el volumen medido de cualquier estimación por geometría. La aplicación no rellena automáticamente volúmenes 3D sin calibración, hipótesis de forma verificable, mediciones suficientes y método documentado. Las columnas vacías o «—» significan «No determinado».</td></tr>

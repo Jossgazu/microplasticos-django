@@ -155,6 +155,28 @@ class ExportacionPdfSeleccionTests(TestCase):
         ])
         self.assertEqual([imagen["contadas_en_casillas"] for imagen in contexto["imagenes"]], [1, 1])
 
+    def test_filas_laboratorio_solo_seleccionadas_con_posicion_unidades_y_volumen_ausente(self):
+        self.mascara.bbox_xyxy = [20, 20, 40, 70]
+        self.mascara.save(update_fields=["bbox_xyxy"])
+        filas = contexto_informe(self.analisis, particula_ids=self.ids)["filas"]
+        self.assertEqual([fila["id"] for fila in filas], [81101, 81105])
+        self.assertEqual(sum(fila["cantidad"] for fila in filas), 2)
+        self.assertEqual(
+            [(fila["linea"], fila["cuadrado"], fila["tipo"], fila["color"]) for fila in filas],
+            [("LC", "C1", "FIBRA", "AZUL"), ("LC", "C3", "FRAGMENTO", "VERDE")],
+        )
+        campos = ("altura_total_um", "diametro_um", "volumen_cm3", "diametro_mm", "altura_mm")
+        self.assertEqual([filas[0][campo] for campo in campos], [
+            "25.000", "10.000", "—", "0.010000", "0.025000",
+        ])
+        self.assertEqual([filas[1][campo] for campo in campos], ["—"] * 5)
+        html = html_informe(self.analisis, particula_ids=self.ids)
+        tabla = html.split('<table class="table lab-table" repeat="2">', 1)[1].split("</table>", 1)[0]
+        self.assertEqual(tabla.count('<td class="lab-code">1</td>'), 2)
+        for excluida in (self.excluida, self.excluida_casilla, self.excluida_imagen):
+            self.assertNotIn(f"#{excluida.pk}", tabla)
+        self.assertNotIn("C2", tabla)
+
     def test_casillas_se_recalculan_por_geometria_sin_conteos_legacy_ni_escrituras(self):
         # Asociación histórica errónea: la máscara pertenece geométricamente a c1.
         self.mascara.fk_casilla = self.c2
@@ -214,7 +236,10 @@ class ExportacionPdfSeleccionTests(TestCase):
         pdf = generar_pdf(self.analisis, particula_ids=self.ids)
         self.assertTrue(pdf.startswith(b"%PDF-"))
         lector = PdfReader(io.BytesIO(pdf))
-        texto = " ".join(pagina.extract_text() for pagina in lector.pages)
+        paginas = [pagina.extract_text() for pagina in lector.pages]
+        texto = " ".join(paginas)
+        pagina_titulo = next(pagina for pagina in paginas if "Detalle de detecciones" in pagina)
+        self.assertIn("Posición", pagina_titulo)
         for valor in ("Selección parcial", "subconjunto", "#81101", "#81105"):
             self.assertIn(valor, texto)
         for valor in ("#81102", "#81103", "#81104", "Excluida", "modelo-excluido"):

@@ -1,4 +1,4 @@
-"""Informe PDF de análisis: datos de Django -> plantilla HTML -> PDF A4.
+"""Informe PDF de análisis: datos de Django -> plantilla HTML -> PDF A4 horizontal.
 
 No se accede a URLs suministradas por el usuario ni se publican rutas privadas.
 Las imágenes se leen exclusivamente del storage del análisis ya autorizado.
@@ -127,11 +127,6 @@ def _miniatura(analisis, *, particulas=None):
     return None
 
 
-def _longitud_caja(particula):
-    dimensiones = _dimensiones_caja(particula)
-    return dimensiones[0] if dimensiones else None
-
-
 def _dimensiones_caja(particula):
     caja = particula.bbox_xyxy
     escala = particula.escala_um_por_pixel
@@ -142,7 +137,8 @@ def _dimensiones_caja(particula):
         factor = float(escala)
         if not all(map(math.isfinite, (x1, y1, x2, y2, factor))) or x2 <= x1 or y2 <= y1 or factor <= 0:
             return None
-        return max(x2 - x1, y2 - y1) * factor, min(x2 - x1, y2 - y1) * factor
+        dimensiones = max(x2 - x1, y2 - y1) * factor, min(x2 - x1, y2 - y1) * factor
+        return dimensiones if all(math.isfinite(valor) and valor > 0 for valor in dimensiones) else None
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -289,12 +285,25 @@ def contexto_informe(analisis, *, particula_ids=None):
             if particula.clase_n3:
                 colores[particula.clase_n3.replace("_", " ").capitalize()] += 1
             rgb, swatch = _color(particula)
+            dimensiones = _dimensiones_caja(particula)
             filas.append({
                 "id": particula.pk,
                 "imagen": indice,
+                "linea": linea_fisica or "—",
+                "cuadrado": cuadrante_fisico or "—",
+                "cantidad": 1,
+                "tipo": particula.clase_n4 or "—",
+                "color": particula.clase_n3 or "—",
+                "altura_total_um": f"{dimensiones[0]:.3f}" if dimensiones else "—",
+                "diametro_um": f"{dimensiones[1]:.3f}" if dimensiones else "—",
+                # No hay un campo de volumen 3D medido y validado. La caja 2D
+                # no permite obtenerlo, ni siquiera con escala o máscara.
+                "volumen_cm3": "—",
+                "diametro_mm": f"{dimensiones[1] / 1000:.6f}" if dimensiones else "—",
+                "altura_mm": f"{dimensiones[0] / 1000:.6f}" if dimensiones else "—",
                 "forma": forma,
                 "area": _numero(particula.area_um2),
-                "longitud": _numero(_longitud_caja(particula)),
+                "longitud": _numero(dimensiones[0]) if dimensiones else "—",
                 "rgb": rgb,
                 "swatch": swatch,
                 "confianza_baja": confianza is not None and confianza < 0.4,
@@ -302,7 +311,6 @@ def contexto_informe(analisis, *, particula_ids=None):
             })
             id_casilla = asignaciones.get(particula.pk)
             if id_casilla is not None and id_casilla in por_id_casilla:
-                dimensiones = _dimensiones_caja(particula)
                 filas_particulas_casillas.append({
                     "id": particula.pk,
                     "imagen": indice,
