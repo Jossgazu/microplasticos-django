@@ -173,6 +173,10 @@ class ExportacionPdfSeleccionTests(TestCase):
         html = html_informe(self.analisis, particula_ids=self.ids)
         tabla = html.split('<table class="table lab-table" repeat="2">', 1)[1].split("</table>", 1)[0]
         self.assertEqual(tabla.count('<td class="lab-code">1</td>'), 2)
+        self.assertIn('<td class="value">FIBRA</td>', tabla)
+        self.assertIn('<td class="value">FRAGMENTO</td>', tabla)
+        self.assertNotIn("#", tabla)
+        self.assertNotIn("Revisar", tabla)
         for excluida in (self.excluida, self.excluida_casilla, self.excluida_imagen):
             self.assertNotIn(f"#{excluida.pk}", tabla)
         self.assertNotIn("C2", tabla)

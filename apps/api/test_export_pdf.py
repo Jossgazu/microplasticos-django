@@ -147,8 +147,13 @@ class ExportacionPdfTests(TestCase):
         self.assertEqual(celdas[4:], [
             "AZUL", "475.825", "15.625", "—", "0.015625", "0.475825",
         ])
-        self.assertIn(f"#{self.particula.pk}", celdas[3])
-        self.assertIn("Imagen 1", celdas[3])
+        self.assertEqual(celdas[3], "FIBRA")
+        self.assertNotIn("#", tabla)
+        self.assertNotIn("Revisar", tabla)
+        registro = html.split("Registro visual", 1)[1]
+        self.assertIn("IDs de partículas:", registro)
+        self.assertIn(f"#{self.particula.pk}", registro)
+        self.assertIn("Revisar (confianza &lt; 0,40):", registro)
         self.assertIn("Volumen cm3 queda sin determinar", html)
         self.assertNotIn("uuid-privado", html)
         self.assertLess(html.index("Detalle de detecciones"), html.index("Resumen cuantitativo"))

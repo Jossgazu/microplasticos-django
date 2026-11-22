@@ -50,7 +50,9 @@
     .lab-table { font-size: 8pt; }
     .lab-table th { padding: 4pt; text-align: center; }
     .lab-table td { padding: 4pt; }
-    .lab-table .lab-group { font-size: 8.5pt; background-color: #dfeae7; }
+    .lab-table .lab-group { font-size: 8.5pt; background-color: #e6e8e8; }
+    .lab-table .lab-morphology { background-color: #deebda; }
+    .lab-table .lab-dimension { background-color: #fff2cc; }
     .lab-table .lab-code { text-align: center; }
     .lab-table .lab-number { text-align: right; }
     .empty { border-left: 2pt solid #93a9a9; background: #f0f4f3; padding: 11pt; color: #5c6e71; }
@@ -141,14 +143,14 @@
     <tr><td class="section-number">01</td><td class="section-title">Detalle de detecciones</td>
       <td class="section-aside">{{ total_particulas }} registros</td></tr>
   </table>
-  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} Una fila por partícula, con cantidad 1. Linea y Cuadrado proceden del nombre original de laboratorio registrado; no del ordinal de casilla YOLO. El ID y el número de imagen bajo el tipo permiten rastrear cada detección en el lote.</p>
+  <p class="reading-note">{% if seleccion_parcial %}Relación de partículas seleccionadas para esta exportación.{% else %}Relación de partículas registradas por el modelo.{% endif %} Una fila por partícula, con cantidad 1. Linea y Cuadrado proceden del nombre original de laboratorio registrado; no del ordinal de casilla YOLO. Los IDs de cada imagen y las detecciones que requieren revisión se detallan en la sección 03.</p>
   {% if filas %}
   <table class="table lab-table" repeat="2">
     <thead>
     <tr>
       <th class="lab-group" colspan="2" width="13%">Posición</th>
       <th class="lab-group" width="7%">Conteo</th>
-      <th class="lab-group" colspan="7" width="80%">Morfologia</th>
+      <th class="lab-group lab-morphology" colspan="7" width="80%">Morfologia</th>
     </tr>
     <tr>
       <th width="6%">Linea</th>
@@ -156,8 +158,8 @@
       <th width="7%">Cantidad</th>
       <th width="12%">Tipo</th>
       <th width="11%">Color</th>
-      <th width="13%">Altura total µm</th>
-      <th width="12%">Diametro µm</th>
+      <th class="lab-dimension" width="13%">Altura total µm</th>
+      <th class="lab-dimension" width="12%">Diametro µm</th>
       <th width="12%">Volumen cm3</th>
       <th width="10%">Diametro en mm</th>
       <th width="10%">altura en mm</th>
@@ -169,7 +171,7 @@
         <td class="lab-code">{{ fila.linea }}</td>
         <td class="lab-code">{{ fila.cuadrado }}</td>
         <td class="lab-code">{{ fila.cantidad }}</td>
-        <td><span class="value">{{ fila.tipo }}</span><br/><span class="secondary">#{{ fila.id }} · Imagen {{ fila.imagen }}</span>{% if fila.confianza_baja %}<br/><span class="attention">Revisar</span>{% endif %}</td>
+        <td class="value">{{ fila.tipo }}</td>
         <td>{{ fila.color }}</td>
         <td class="lab-number">{{ fila.altura_total_um }}</td>
         <td class="lab-number">{{ fila.diametro_um }}</td>
@@ -247,6 +249,10 @@
       {% elif forloop.last %}<td>&nbsp;</td></tr>{% endif %}
     {% endfor %}
   </table>
+
+  {% for imagen in imagenes %}
+  <p class="caption"><strong>Imagen {{ imagen.indice }} / análisis #{{ imagen.id }} · IDs de partículas:</strong> {{ imagen.ids_particulas|default:"Sin detecciones" }}.{% if imagen.ids_revision %}<br/><strong>Revisar (confianza &lt; 0,40):</strong> {{ imagen.ids_revision }}.{% endif %}</p>
+  {% endfor %}
 
   <h3 class="subsection-title">03.1 &nbsp; {% if seleccion_parcial %}Casillas con partículas seleccionadas por imagen{% else %}Casillas detectadas por imagen{% endif %}</h3>
   <p class="reading-note">Trazabilidad del segundo detector por análisis. «Casilla 1», «Casilla 2», etc. son ordinales del modelo YOLO. El código físico de línea y cuadrante aparece por separado únicamente si está identificado en el nombre original del archivo; no existe correspondencia automática entre ambos códigos. Las cajas se expresan en píxeles de la imagen original.</p>

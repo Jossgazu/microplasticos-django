@@ -267,6 +267,11 @@ def contexto_informe(analisis, *, particula_ids=None):
             "estado": item.estado.replace("_", " ").capitalize(),
             "fecha": _fecha(item.fecha_analisis, hora=True),
             "total": len(particulas),
+            "ids_particulas": ", ".join(f"#{particula.pk}" for particula in particulas),
+            "ids_revision": ", ".join(
+                f"#{particula.pk}" for particula in particulas
+                if particula.confianza_n4 is not None and float(particula.confianza_n4) < 0.4
+            ),
             "cuadrante_fisico": codigo_fisico,
             "vista": _miniatura(item, particulas=particulas) if seleccion_parcial else _miniatura(item),
         })
