@@ -42,11 +42,24 @@ class ExportacionCsvMediaFechaTests(APIBaseTestCase):
             f'attachment; filename="microplastscan_moq-2026-001_lote-{self.dataset.pk}'
             '_colecta-2026-10-31_exportado-2026-11-21.csv"')
         # Incluso sin partículas el nombre corresponde al lote y conserva
-        # el contrato estricto de las 9 columnas de laboratorio.
-        contenido = b"".join(respuesta.streaming_content).decode("utf-8-sig")
-        filas = list(csv.reader(io.StringIO(contenido), delimiter=";"))
-        self.assertEqual(len(filas), 1)
-        self.assertEqual(len(filas[0]), 9)
+        # el contrato estricto de diez columnas y dos cabeceras de laboratorio.
+        contenido = b"".join(respuesta.streaming_content)
+        self.assertTrue(contenido.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(contenido.count(b"\xef\xbb\xbf"), 1)
+        filas = list(csv.reader(io.StringIO(contenido.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual(filas, [
+            ["Posición", "", "Conteo", "Morfologia", "", "", "", "", "", ""],
+            ["Linea", "Cuadrado", "Cantidad", "Tipo", "Color", "Altura total µm",
+             "Diametro µm", "Volumen cm3", "Diametro en mm", "altura en mm"],
+        ])
+
+    def _leer_particulas(self, respuesta):
+        contenido = io.StringIO(b"".join(respuesta.streaming_content).decode("utf-8-sig"))
+        grupos = next(csv.reader(contenido, delimiter=";"))
+        self.assertEqual(grupos, [
+            "Posición", "", "Conteo", "Morfologia", "", "", "", "", "", "",
+        ])
+        return list(csv.DictReader(contenido, delimiter=";"))
 
     def test_media_guarda_nombre_real_mientras_archivo_sigue_uuid(self):
         MediaImagen.objects.create(
@@ -61,13 +74,11 @@ class ExportacionCsvMediaFechaTests(APIBaseTestCase):
             convexidad="0.8",
         )
         respuesta = self._exportar()
-        fila, = list(csv.DictReader(io.StringIO(
-            b"".join(respuesta.streaming_content).decode("utf-8-sig"),
-        ), delimiter=";"))
+        fila, = self._leer_particulas(respuesta)
         self.assertEqual(fila["Linea"], "LD")
         self.assertEqual(fila["Cuadrado"], "C12")
         self.assertEqual(fila["Cantidad"], "1")
-        self.assertEqual(len(fila), 9)
+        self.assertEqual(len(fila), 10)
         self.assertTrue(self.analisis.ruta_imagen_original.name.endswith("f23487f0-uuid.png"))
 
     def test_sin_media_retrocompatible_nombre_existente(self):
@@ -78,9 +89,7 @@ class ExportacionCsvMediaFechaTests(APIBaseTestCase):
             convexidad="0.8",
         )
         respuesta = self._exportar()
-        fila, = list(csv.DictReader(io.StringIO(
-            b"".join(respuesta.streaming_content).decode("utf-8-sig"),
-        ), delimiter=";"))
+        fila, = self._leer_particulas(respuesta)
         self.assertEqual((fila["Linea"], fila["Cuadrado"]), ("LC", "C1"))
 
     def test_seleccion_de_dos_lotes_no_inventa_lote_en_nombre(self):
@@ -106,10 +115,11 @@ class ExportacionCsvMediaFechaTests(APIBaseTestCase):
             respuesta["Content-Disposition"],
             'attachment; filename="microplastscan_resultados_exportado-2026-11-21.csv"',
         )
-        cabecera, = list(csv.reader(io.StringIO(
+        grupos, cabecera = list(csv.reader(io.StringIO(
             b"".join(respuesta.streaming_content).decode("utf-8-sig"),
         ), delimiter=";"))
-        self.assertEqual(len(cabecera), 9)
+        self.assertEqual(len(grupos), 10)
+        self.assertEqual(len(cabecera), 10)
 
     def test_pdf_y_contexto_conservan_nombre_laboratorio_desde_media(self):
         media = MediaImagen.objects.create(

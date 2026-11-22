@@ -75,8 +75,9 @@ class AdminReportAccessTests(TestCase):
         self.assertEqual(self.client.get(f"/api/v1/analisis/{self.analisis.pk}/reporte/").status_code, 404)
         csv = self.client.get(f"/api/v1/resultados/exportar/?analisis_ids={self.analisis.pk}")
         self.assertEqual(csv.status_code, 200)
-        # Solo encabezados; no buscar el ID «1» porque aparece en clase_n1.
-        self.assertEqual(len(b"".join(csv.streaming_content).decode("utf-8").splitlines()), 1)
+        # Solo los dos encabezados del formato laboratorio; ninguna partícula
+        # perteneciente a otro investigador puede filtrarse a la exportación.
+        self.assertEqual(len(b"".join(csv.streaming_content).decode("utf-8-sig").splitlines()), 2)
 
     def test_no_autenticado_no_puede_ver_reportes(self):
         self.assertEqual(self.client.get(f"/api/v1/analisis/{self.analisis.pk}/").status_code, 401)

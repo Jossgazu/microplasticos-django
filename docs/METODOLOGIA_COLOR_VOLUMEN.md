@@ -46,7 +46,8 @@ calibrar el dispositivo con una referencia de color.
 Una fotografía 2D mide proyección: normalmente no aporta **profundidad o
 espesor real**. Las clases `fibra` y `fragmento` tampoco validan una
 geometría 3D. Por ello los registros existentes y el CSV de laboratorio de
-nueve columnas **no reciben un volumen automáticamente**. Si falta alguna
+diez columnas, con dos niveles de cabecera, **no reciben un volumen
+automáticamente**. Si falta alguna
 evidencia, el método retorna `None` (dato no disponible), nunca un cero
 fabricado. No se infiere espesor a partir de la menor dimensión del bbox.
 

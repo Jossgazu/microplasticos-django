@@ -93,27 +93,73 @@ class ExportacionSeleccionadaTests(APITestCase):
         self.assertEqual(respuesta["Content-Type"], "text/csv; charset=utf-8")
         contenido = b"".join(respuesta.streaming_content)
         self.assertTrue(contenido.startswith(b"\xef\xbb\xbf"))
-        return list(csv.reader(io.StringIO(contenido.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual(contenido.count(b"\xef\xbb\xbf"), 1)
+        filas = list(csv.reader(io.StringIO(contenido.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual(filas[:2], [
+            ["Posición", "", "Conteo", "Morfologia", "", "", "", "", "", ""],
+            ["Linea", "Cuadrado", "Cantidad", "Tipo", "Color", "Altura total µm",
+             "Diametro µm", "Volumen cm3", "Diametro en mm", "altura en mm"],
+        ])
+        self.assertTrue(all(len(fila) == 10 for fila in filas))
+        return filas
 
-    def test_csv_exporta_solo_elegidas_en_orden_estable_y_nueve_columnas(self):
+    def test_csv_exporta_solo_elegidas_en_orden_estable_y_diez_columnas(self):
         respuesta = self.exportar([self.p3.pk, self.p1.pk], HTTP_ACCEPT="text/csv")
-        cabecera, primera, segunda = self.leer_csv(respuesta)
+        _, cabecera, primera, segunda = self.leer_csv(respuesta)
         self.assertEqual(cabecera, [
             "Linea", "Cuadrado", "Cantidad", "Tipo", "Color", "Altura total µm",
-            "Diametro µm", "Volumen cm3", "Diametro en mm",
+            "Diametro µm", "Volumen cm3", "Diametro en mm", "altura en mm",
         ])
         self.assertEqual(primera, [
             "LD", "C12", "1", "FIBRA", "AZUL", "40.000", "20.000", "", "0.020000",
+            "0.040000",
         ])
         self.assertEqual(segunda[0:5], ["LC", "C2", "1", "PELICULA", "VERDE"])
-        self.assertTrue(all(len(fila) == 9 for fila in (cabecera, primera, segunda)))
         self.assertEqual(respuesta["Cache-Control"], "private, no-store")
         self.assertEqual(respuesta["X-Content-Type-Options"], "nosniff")
 
     def test_csv_puede_seleccionar_una_particula_de_una_imagen(self):
-        cabecera, fila = self.leer_csv(self.exportar([self.p2.pk]))
-        self.assertEqual(len(cabecera), 9)
+        _, cabecera, fila = self.leer_csv(self.exportar([self.p2.pk]))
+        self.assertEqual(len(cabecera), 10)
         self.assertEqual(fila[3:5], ["FRAGMENTO", "ROJO"])
+
+    def test_csv_convierte_medidas_fraccionarias_con_seis_decimales(self):
+        self.p1.bbox_xyxy = [10, 20, 41.25, 971.65]
+        self.p1.save(update_fields=["bbox_xyxy"])
+        for ruta, respuesta, total_filas in (
+            ("POST subset", self.exportar([self.p1.pk]), 3),
+            ("GET legacy", self.client.get("/api/v1/resultados/exportar/", {
+                "analisis": self.a1.pk,
+            }), 4),
+        ):
+            with self.subTest(ruta=ruta):
+                filas = self.leer_csv(respuesta)
+                self.assertEqual(len(filas), total_filas)
+                self.assertEqual(filas[2][5:], [
+                    "475.825", "15.625", "", "0.015625", "0.475825",
+                ])
+
+    def test_csv_sin_calibracion_deja_medidas_y_volumen_vacios(self):
+        self.p1.escala_um_por_pixel = None
+        self.p1.save(update_fields=["escala_um_por_pixel"])
+        for ruta, respuesta, total_filas in (
+            ("POST subset", self.exportar([self.p1.pk]), 3),
+            ("GET legacy", self.client.get("/api/v1/resultados/exportar/", {
+                "analisis": self.a1.pk,
+            }), 4),
+        ):
+            with self.subTest(ruta=ruta):
+                filas = self.leer_csv(respuesta)
+                self.assertEqual(len(filas), total_filas)
+                self.assertEqual(filas[2][5:], [""] * 5)
+
+    def test_csv_con_todos_los_ids_coincide_con_get_legacy(self):
+        seleccion = self.leer_csv(self.exportar([self.p3.pk, self.p2.pk, self.p1.pk]))
+        completo = self.leer_csv(self.client.get("/api/v1/resultados/exportar/", {
+            "analisis_ids": f"{self.a1.pk},{self.a2.pk},{self.a3.pk}",
+        }))
+        self.assertEqual(seleccion, completo)
+        self.assertEqual(len(completo), 5)  # Dos cabeceras y tres partículas.
 
     def test_nombre_csv_incluye_lote_colecta_fecha_lima_y_seleccion(self):
         with patch("apps.api.views.timezone.now", return_value=datetime(
@@ -237,7 +283,7 @@ class ExportacionSeleccionadaTests(APITestCase):
         self.assertFalse(self.admin.is_staff)
         self.assertFalse(self.admin.is_superuser)
         self.client.force_authenticate(user=self.admin)
-        _, fila = self.leer_csv(self.exportar())
+        _, _, fila = self.leer_csv(self.exportar())
         self.assertEqual(fila[3], "FIBRA")
         with patch("apps.api.views.generar_pdf", return_value=b"%PDF-admin") as generar:
             self.assertEqual(self.exportar(formato="pdf").status_code, 200)
@@ -247,7 +293,7 @@ class ExportacionSeleccionadaTests(APITestCase):
         self.ajeno.is_superuser = True
         self.ajeno.save(update_fields=["is_superuser"])
         self.client.force_authenticate(user=self.ajeno)
-        self.assertEqual(len(self.leer_csv(self.exportar())), 2)
+        self.assertEqual(len(self.leer_csv(self.exportar())), 3)
 
     def test_is_staff_no_concede_acceso_a_otro_investigador(self):
         self.ajeno.is_staff = True
@@ -369,7 +415,7 @@ class ExportacionSeleccionadaTests(APITestCase):
         respuesta = self.client.get("/api/v1/resultados/exportar/", {
             "analisis_ids": str(self.a1.pk), "particula_ids": str(self.p1.pk),
         })
-        _, primera, segunda = self.leer_csv(respuesta)
+        _, _, primera, segunda = self.leer_csv(respuesta)
         self.assertEqual([primera[3], segunda[3]], ["FIBRA", "FRAGMENTO"])
         with patch("apps.api.views.generar_pdf", return_value=b"%PDF-legacy") as generar:
             respuesta = self.client.get(f"/api/v1/datasets-analisis/{self.lote.pk}/reporte/pdf/")

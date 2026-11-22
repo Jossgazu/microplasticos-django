@@ -1222,14 +1222,18 @@ class ResultadosExportarView(StandardAPIView):
         fecha_colecta = colecta.isoformat() if colecta else "sin-fecha"
         return f"microplastscan_{codigo_seguro}_{lote}_colecta-{fecha_colecta}_exportado-{fecha_exportacion}.csv"
 
+    GRUPOS_LABORATORIO = (
+        "Posición", "", "Conteo", "Morfologia", "", "", "", "", "", "",
+    )
     COLUMNAS_LABORATORIO = (
         "Linea", "Cuadrado", "Cantidad", "Tipo", "Color",
-        "Altura total µm", "Diametro µm", "Volumen cm3", "Diametro en mm",
+        "Altura total µm", "Diametro µm", "Volumen cm3", "Diametro en mm", "altura en mm",
     )
-    COLUMNAS_CASILLAS = COLUMNAS_LABORATORIO + (
+    # El formato casillas conserva su cabecera previa de once columnas.
+    COLUMNAS_CASILLAS = COLUMNAS_LABORATORIO[:-1] + (
         "Casilla detectada", "Partículas en casilla",
     )
-    # Exportación rica sin modificar el contrato histórico de nueve columnas.
+    # El CSV científico conserva su propia cabecera y trazabilidad.
     # El cuadrante físico solo procede de un código explícito del nombre
     # original de la imagen; no se deriva del orden de las casillas YOLO.
     COLUMNAS_CIENTIFICO = (
@@ -1286,7 +1290,7 @@ class ResultadosExportarView(StandardAPIView):
             OpenApiParameter("estado", str),
             OpenApiParameter("fecha_desde", str, description="Fecha YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha YYYY-MM-DD."),
-            OpenApiParameter("formato", str, description="laboratorio (9 columnas, por defecto), casillas, cientifico o tecnico."),
+            OpenApiParameter("formato", str, description="laboratorio (10 columnas y dos cabeceras, por defecto), casillas, cientifico o tecnico."),
         ],
         responses={(200, "text/csv"): None, 400: None},
     )
@@ -1422,7 +1426,12 @@ class ResultadosExportarView(StandardAPIView):
             columnas = list(self.COLUMNAS_LABORATORIO)
         else:
             columnas = list(self.COLUMNAS)
-        columnas[0] = "\ufeff" + columnas[0]
+        if formato == "laboratorio":
+            grupos = list(self.GRUPOS_LABORATORIO)
+            grupos[0] = "\ufeff" + grupos[0]
+            yield writer.writerow(grupos)
+        else:
+            columnas[0] = "\ufeff" + columnas[0]
         yield writer.writerow(columnas)
 
         ultimo_analisis_id = None
@@ -1481,6 +1490,8 @@ class ResultadosExportarView(StandardAPIView):
                         etiquetas[casilla_id] if casilla_id is not None else "",
                         conteos[casilla_id] if casilla_id is not None else "",
                     ])
+                else:
+                    fila.append(f"{altura / 1000:.6f}" if altura != "" else "")
                 yield writer.writerow(fila)
                 continue
             if formato == "cientifico":

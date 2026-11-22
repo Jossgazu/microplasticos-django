@@ -80,8 +80,10 @@ del estado de clasificación de microplásticos.
   permanecen visibles en las detecciones totales del modelo principal.
 - En `?formato=casillas`, la columna `Cantidad` vale **0** para una detección
   no asignada, de forma que sumar esa columna no cuente partículas excluidas.
-  En el CSV estándar de nueve columnas, `Cantidad` conserva **1 por detección
-  bruta**, para mantener compatible el formato solicitado al laboratorio.
+  En el CSV estándar de laboratorio de diez columnas, `Cantidad` conserva
+  **1 por detección bruta** (o por partícula seleccionada al exportar un
+  subconjunto). Las dos filas de cabecera agrupan Posición, Conteo y
+  Morfologia; `altura en mm` convierte `Altura total µm` dividiendo entre 1000.
 
 La regla se aplica en persistencia a los análisis procesados con la nueva
 versión. Al **consultar** análisis anteriores con casillas guardadas, la API,

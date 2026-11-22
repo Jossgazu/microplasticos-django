@@ -2,8 +2,10 @@
 import csv
 import io
 from datetime import date
+
 from rest_framework import status
-from .models import Analisis, Particula, Muestra, Usuario
+
+from .models import Analisis, Muestra, Particula, Usuario
 from .tests import APIBaseTestCase
 
 ENDPOINT = '/api/v1/resultados/exportar/'
@@ -28,17 +30,26 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
             clase_n1='NO_DETERMINADO', clase_n3='AZUL',
             clase_n4=clase, confianza_n4=0.92)
 
-    def _leer_csv(self, response):
+    def _leer_csv(self, response, *, laboratorio=True):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response['Content-Type'].startswith('text/csv'))
         self.assertIn('attachment', response['Content-Disposition'])
-        contenido = b''.join(response.streaming_content).decode('utf-8-sig')
-        return list(csv.DictReader(io.StringIO(contenido), delimiter=';'))
+        contenido = io.StringIO(b''.join(response.streaming_content).decode('utf-8-sig'))
+        if laboratorio:
+            self.assertEqual(next(csv.reader(contenido, delimiter=';')), [
+                'Posición', '', 'Conteo', 'Morfologia', '', '', '', '', '', '',
+            ])
+        return list(csv.DictReader(contenido, delimiter=';'))
 
-    def _cabecera_csv(self, response):
+    def _cabecera_csv(self, response, *, laboratorio=True):
         self.assertEqual(response.status_code, 200)
         contenido = b''.join(response.streaming_content).decode('utf-8-sig')
-        return next(csv.reader(io.StringIO(contenido), delimiter=';'))
+        filas = csv.reader(io.StringIO(contenido), delimiter=';')
+        if laboratorio:
+            self.assertEqual(next(filas), [
+                'Posición', '', 'Conteo', 'Morfologia', '', '', '', '', '', '',
+            ])
+        return next(filas)
 
     def test_anonimo_sin_jwt_no_puede_exportar(self):
         self.assertEqual(self.client.get(ENDPOINT).status_code, status.HTTP_401_UNAUTHORIZED)
@@ -62,7 +73,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertTrue(all(f['Color'] == 'AZUL' for f in filas))
         self.assertEqual(list(filas[0]), [
             'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
-            'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+            'Diametro µm', 'Volumen cm3', 'Diametro en mm', 'altura en mm',
         ])
         # Sin nombre original, ni bbox calibrado de esta partícula, ni
         # profundidad real: no se completan medidas por inferencia arbitraria.
@@ -71,12 +82,13 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertEqual(filas[0]['Volumen cm3'], '')
         self.assertEqual(filas[0]['Diametro µm'], '')
         self.assertEqual(filas[0]['Altura total µm'], '')
+        self.assertEqual(filas[0]['altura en mm'], '')
 
         # Los consumidores previos mantienen acceso al CSV técnico con todas
         # las columnas de trazabilidad mediante una opción explícita.
         tecnico = self._leer_csv(self.client.get(ENDPOINT, {
             'analisis_ids': f'{a1.pk},{a2.pk}', 'formato': 'tecnico',
-        }))
+        }), laboratorio=False)
         self.assertEqual({str(a1.pk), str(a2.pk)}, {f['id_analisis'] for f in tecnico})
         self.assertEqual(len(tecnico[0]), 29)
         self.assertEqual(tecnico[0]['color_rgb'], '[22, 40, 200]')
@@ -100,6 +112,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
             'Linea': 'LC', 'Cuadrado': 'C10', 'Cantidad': '1', 'Tipo': 'FIBRA',
             'Color': 'AZUL', 'Altura total µm': '50.000',
             'Diametro µm': '20.000', 'Volumen cm3': '', 'Diametro en mm': '0.020000',
+            'altura en mm': '0.050000',
         })
 
     def test_csv_no_inventa_codigo_de_imagen_por_ruta_uuid_ni_medidas_sin_escala(self):
@@ -116,6 +129,7 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertEqual(fila['Altura total µm'], '')
         self.assertEqual(fila['Diametro µm'], '')
         self.assertEqual(fila['Diametro en mm'], '')
+        self.assertEqual(fila['altura en mm'], '')
         self.assertEqual(fila['Volumen cm3'], '')
 
     def test_aislamiento_horizontal_no_incluye_particulas_ajenas(self):
@@ -147,11 +161,11 @@ class ExportacionCsvCP08Tests(APIBaseTestCase):
         self.assertEqual(filas, [])
         self.assertEqual(self._cabecera_csv(self.client.get(ENDPOINT)), [
             'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
-            'Diametro µm', 'Volumen cm3', 'Diametro en mm',
+            'Diametro µm', 'Volumen cm3', 'Diametro en mm', 'altura en mm',
         ])
         self.assertEqual(self._cabecera_csv(self.client.get(ENDPOINT, {
             'formato': 'casillas',
-        })), [
+        }), laboratorio=False), [
             'Linea', 'Cuadrado', 'Cantidad', 'Tipo', 'Color', 'Altura total µm',
             'Diametro µm', 'Volumen cm3', 'Diametro en mm',
             'Casilla detectada', 'Partículas en casilla',
