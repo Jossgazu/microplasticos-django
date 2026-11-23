@@ -1,5 +1,6 @@
 """Plan B: DATASETM representa cada lote independiente de una MUESTRA."""
 
+import tempfile
 from datetime import date
 from unittest.mock import patch
 from uuid import uuid4
@@ -165,3 +166,52 @@ class LotesSeparadosTests(APIBaseTestCase):
         self.assertEqual(Analisis.objects.get().fk_dataset_id, lote)
         self.assertEqual(Dataset.objects.get(pk=lote).total_imagenes, 1)
         publicar.assert_called_once()
+
+    @override_settings(ANALISIS_ASINCRONO=True)
+    @patch("apps.api.views.procesar_imagen.apply_async")
+    def test_lote_acepta_imagen_100_y_rechaza_101_sin_almacenarla(self, publicar):
+        lote_id = self.crear_lote().data["results"]["id_dataset"]
+        lote = Dataset.objects.get(pk=lote_id)
+        Analisis.objects.bulk_create([
+            Analisis(
+                fk_muestra=self.muestra, fk_usuario=self.usuario, fk_dataset=lote,
+                modelo_version="v1", canal_led="BLANCO", estado="COMPLETADO",
+                ruta_imagen_original=f"analisis/originales/previa-{i}.png",
+            )
+            for i in range(99)
+        ])
+        Dataset.objects.filter(pk=lote_id).update(total_imagenes=99)
+
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            imagen_100 = self.client.post(
+                "/api/v1/analisis/",
+                {"muestra": self.muestra.pk, "dataset_id": lote_id,
+                 "imagen": imagen_prueba("imagen-100.png")},
+                format="multipart",
+            )
+            self.assertEqual(imagen_100.status_code, 202, imagen_100.data)
+            self.assertEqual(Analisis.objects.filter(fk_dataset_id=lote_id).count(), 100)
+            self.assertEqual(Dataset.objects.get(pk=lote_id).total_imagenes, 100)
+
+            imagen_101 = self.client.post(
+                "/api/v1/analisis/",
+                {"muestra": self.muestra.pk, "dataset_id": lote_id,
+                 "imagen": imagen_prueba("imagen-101.png")},
+                format="multipart",
+            )
+            self.assertEqual(imagen_101.status_code, 400, imagen_101.data)
+            self.assertIn("100 imágenes", str(imagen_101.data))
+            self.assertEqual(Analisis.objects.filter(fk_dataset_id=lote_id).count(), 100)
+            self.assertEqual(Dataset.objects.get(pk=lote_id).total_imagenes, 100)
+            publicar.assert_called_once()
+
+            # El límite pertenece al lote, no a la muestra ni al usuario.
+            segundo_id = self.crear_lote().data["results"]["id_dataset"]
+            nuevo = self.client.post(
+                "/api/v1/analisis/",
+                {"muestra": self.muestra.pk, "dataset_id": segundo_id,
+                 "imagen": imagen_prueba("nuevo-lote.png")},
+                format="multipart",
+            )
+            self.assertEqual(nuevo.status_code, 202, nuevo.data)
+            self.assertEqual(Dataset.objects.get(pk=segundo_id).total_imagenes, 1)

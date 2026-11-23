@@ -421,6 +421,7 @@ class MuestraDetailView(StandardAPIView):
 
 class AnalisisListCreateView(StandardAPIView):
     permission_classes = [IsAuthenticated]
+    MAX_IMAGENES_POR_LOTE = 100
 
     @extend_schema(
         tags=["Análisis"],
@@ -518,24 +519,30 @@ class AnalisisListCreateView(StandardAPIView):
                 descripcion="Lote individual creado por cliente antiguo",
             )
         try:
-            # El archivo guardado utiliza UUID: sin conservar aqui el nombre
-            # original no es posible reconstruir "Linea" y "Cuadrado".
-            nombre_recibido = nombre_original_seguro(
-                serializer.validated_data["ruta_imagen_original"].name
-            )
-            analisis = serializer.save(
-                fk_usuario=request.user,
-                fk_dataset=lote,
-                nombre_archivo_original=nombre_recibido,
-                # Muestra inmediatamente la versión elegida, también mientras
-                # Celery mantiene la imagen en cola; el worker deja luego la
-                # versión realmente utilizada en el registro definitivo.
-                modelo_version=modelo_en_uso()[0]["version"],
-                estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
-            )
-            # El FileField ya guardó la imagen con UUID. MEDIA conserva el
-            # nombre recibido y apunta al mismo archivo, sin duplicarlo.
-            MediaImagen.registrar(analisis, "ORIGINAL")
+            with transaction.atomic():
+                # Evitar que dos subidas simultáneas superen el límite en PostgreSQL.
+                # ANALISIS es la fuente de verdad si el contador histórico difiere.
+                Dataset.objects.select_for_update().get(pk=lote.pk)
+                if Analisis.objects.filter(fk_dataset_id=lote.pk).count() >= self.MAX_IMAGENES_POR_LOTE:
+                    return self.error(
+                        f"Un lote admite como máximo {self.MAX_IMAGENES_POR_LOTE} imágenes.",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                # El archivo guardado utiliza UUID; conservar su nombre original
+                # permite reconstruir "Linea" y "Cuadrado" en los informes.
+                nombre_recibido = nombre_original_seguro(
+                    serializer.validated_data["ruta_imagen_original"].name
+                )
+                analisis = serializer.save(
+                    fk_usuario=request.user,
+                    fk_dataset=lote,
+                    nombre_archivo_original=nombre_recibido,
+                    modelo_version=modelo_en_uso()[0]["version"],
+                    estado="EN_COLA" if settings.ANALISIS_ASINCRONO else "EN_PROCESO",
+                )
+                # MEDIA apunta al mismo FileField UUID, sin duplicar archivos.
+                MediaImagen.registrar(analisis, "ORIGINAL")
+                Dataset.objects.filter(pk=lote.pk).update(total_imagenes=F("total_imagenes") + 1)
         except OSError:
             logger.exception(
                 "No se pudo almacenar la imagen original del usuario %s",
@@ -545,7 +552,6 @@ class AnalisisListCreateView(StandardAPIView):
                 "El servidor no pudo guardar la imagen. Comprueba el almacenamiento.",
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        Dataset.objects.filter(pk=lote.pk).update(total_imagenes=F("total_imagenes") + 1)
         invalidar_historial(request.user.pk)
         invalidar_datasets_analisis(request.user.pk)
         if settings.ANALISIS_ASINCRONO:
