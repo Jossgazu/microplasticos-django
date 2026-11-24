@@ -50,7 +50,9 @@ class NginxMediaTransportTests(LiveServerTestCase):
                 config = (Path(__file__).resolve().parents[2] / "docker/nginx.conf").read_text()
                 # Solo sustituir la topología Docker por loopback y almacenamiento temporal.
                 config = config.replace("listen 80 default_server;", f"listen 127.0.0.1:{port} default_server;")
-                config = config.replace("backend:8000", self.live_server_url.removeprefix("http://"))
+                # proxy_pass con variable necesita resolver para nombres DNS;
+                # el LiveServer local escucha IPv4, usar IP numérica sin DNS.
+                config = config.replace("backend:8000", f"127.0.0.1:{self.server_thread.port}")
                 config = config.replace("alias /var/www/media/;", f'alias "{media.as_posix()}/";')
                 config = config.replace("resolver 127.0.0.11 valid=1s ipv6=off;", "")
                 paths = "\n".join(f"{name}_temp_path {raiz.as_posix()}/{name};"
