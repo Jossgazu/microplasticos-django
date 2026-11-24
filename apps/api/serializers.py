@@ -440,6 +440,11 @@ class AnalisisSerializer(serializers.ModelSerializer):
         return resultado
 
 
+class DatasetAnalisisReporteSerializer(serializers.Serializer):
+    dataset = DatasetAnalisisDetalleSerializer()
+    details = AnalisisSerializer(many=True)
+
+
 class AnalisisCreateSerializer(serializers.ModelSerializer):
     muestra = serializers.PrimaryKeyRelatedField(
         queryset=Muestra.objects.all(), source="fk_muestra", required=False

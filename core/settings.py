@@ -208,6 +208,7 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
 ]))
 CORS_URLS_REGEX = r'^/api/'
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ['X-Image-Width', 'X-Image-Height', 'Retry-After']
 
 # En producción la SPA accede a /api/ mediante el proxy del mismo origen.
 # Conservamos también los orígenes explícitos para clientes que consulten

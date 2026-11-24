@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     AdminDatasetsAnalisisDetailView,
     AdminDatasetsAnalisisListView,
+    AdminDatasetsAnalisisReporteView,
     AnalisisDetailView,
     AnalisisListCreateView,
     AnalisisReporteView,
@@ -12,6 +13,7 @@ from .views import (
     DatasetReportePdfView,
     DatasetsAnalisisDetailView,
     DatasetsAnalisisListView,
+    DatasetsAnalisisReporteView,
     DatasetVistaPreviaView,
     EntrenamientoActivarView,
     EntrenamientoDetailView,
@@ -49,6 +51,7 @@ urlpatterns = [
     path("muestras/<int:pk>/", MuestraDetailView.as_view(), name="muestras-detail"),
     path("datasets-analisis/", DatasetsAnalisisListView.as_view(), name="datasets-analisis"),
     path("datasets-analisis/<int:pk>/", DatasetsAnalisisDetailView.as_view(), name="datasets-analisis-detail"),
+    path("datasets-analisis/<int:pk>/reporte/", DatasetsAnalisisReporteView.as_view(), name="datasets-analisis-reporte"),
     path(
         "datasets-analisis/<int:pk>/exportar/",
         DatasetExportarSeleccionView.as_view(),
@@ -92,6 +95,7 @@ urlpatterns = [
     path("admin/datasets/", DatasetListCreateView.as_view(), name="admin-datasets"),
     path("admin/datasets-analisis/", AdminDatasetsAnalisisListView.as_view(), name="admin-datasets-analisis"),
     path("admin/datasets-analisis/<int:pk>/", AdminDatasetsAnalisisDetailView.as_view(), name="admin-datasets-analisis-detail"),
+    path("admin/datasets-analisis/<int:pk>/reporte/", AdminDatasetsAnalisisReporteView.as_view(), name="admin-datasets-analisis-reporte"),
     path("admin/entrenamientos/", EntrenamientoListCreateView.as_view(), name="admin-entrenamientos"),
     path("admin/entrenamientos/<int:pk>/", EntrenamientoDetailView.as_view(), name="admin-entrenamiento-detail"),
     path("admin/entrenamientos/<int:pk>/activar/", EntrenamientoActivarView.as_view(), name="admin-entrenamiento-activar"),

@@ -50,6 +50,7 @@ from .serializers import (
     AnalisisReporteSerializer,
     AnalisisSerializer,
     DatasetAnalisisDetalleSerializer,
+    DatasetAnalisisReporteSerializer,
     DatasetAnalisisResumenSerializer,
     DatasetSerializer,
     EntrenamientoCreateSerializer,
@@ -800,6 +801,60 @@ class DatasetsAnalisisDetailView(StandardAPIView):
             request, global_admin=self.global_admin, calcular=calcular
         )
         return self.response(datos)
+
+
+class DatasetsAnalisisReporteView(StandardAPIView):
+    """Agrupa los detalles completos para revisar un lote en una petición."""
+    permission_classes = [IsAuthenticated]
+    global_admin = False
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        operation_id="datasets_analisis_reporte",
+        summary="Consultar el reporte agrupado de un lote",
+        responses={200: DatasetAnalisisReporteSerializer, 404: None},
+    )
+    def get(self, request, pk):
+        lote = get_object_or_404(
+            lotes_con_totales(global_admin=self.global_admin, usuario=request.user),
+            pk=pk,
+        )
+        totales = totales_particulas_lotes([lote])
+        dataset = resumen_lote(lote, request, totales.get(pk, 0))
+        dataset["analisis"] = imagenes_lote(lote, request)
+        # Congelar la pertenencia de esta lectura: un análisis que termine
+        # entre consultas aparecerá en el siguiente reporte, no a medias.
+        ids_completados = [
+            item["id_analisis"] for item in dataset["analisis"]
+            if item["estado"] == "COMPLETADO"
+        ]
+        completados = (
+            Analisis.objects.filter(
+                fk_dataset=lote, fk_muestra_id=lote.fk_muestra_id,
+                fk_usuario_id=lote.fk_usuario_id, estado="COMPLETADO",
+                pk__in=ids_completados,
+            )
+            .select_related("fk_muestra")
+            .prefetch_related("particulas", "casillas__particulas", "archivos_media")
+            .order_by("-fecha_analisis", "-pk")
+        )
+        details = AnalisisSerializer(completados, many=True, context={"request": request})
+        # Sin caché del reporte: una corrección de color debe leerse de inmediato.
+        return self.response({"dataset": dataset, "details": details.data})
+
+
+class AdminDatasetsAnalisisReporteView(DatasetsAnalisisReporteView):
+    permission_classes = [IsAuthenticated, EsAdministrador]
+    global_admin = True
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_reporte",
+        summary="Consultar el reporte agrupado de un lote de cualquier usuario",
+        responses={200: DatasetAnalisisReporteSerializer, 403: None, 404: None},
+    )
+    def get(self, request, pk):
+        return super().get(request, pk)
 
 
 class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
