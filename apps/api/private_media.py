@@ -77,11 +77,12 @@ def _es_admin(usuario):
     )
 
 
-def _entregar_archivo(request, archivo, nombre, nombre_descarga, *, adjunto=False):
-    tipo_mime = guess_type(nombre)[0] or "application/octet-stream"
+def _entregar_archivo(request, archivo, nombre, nombre_descarga, *, adjunto=False,
+                      acelerar=True, tipo_mime=None):
+    tipo_mime = tipo_mime or guess_type(nombre)[0] or "application/octet-stream"
     if nombre.endswith(".pt"):
         tipo_mime = "application/octet-stream"
-    if request.META.get("HTTP_X_PRIVATE_MEDIA_ACCEL") == "1":
+    if acelerar and request.META.get("HTTP_X_PRIVATE_MEDIA_ACCEL") == "1":
         respuesta = HttpResponse(content_type=tipo_mime)
         respuesta["X-Accel-Redirect"] = "/_private_media/" + quote(nombre, safe="/")
     else:
