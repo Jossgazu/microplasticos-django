@@ -52,8 +52,13 @@ def analisis_private_media_derivado(request, id_analisis, tipo, variante):
             headers={"Retry-After": "3", "Cache-Control": "private, no-store, max-age=0"},
         )
     ruta, nombre, ancho, alto = resultado
+    # X-Accel-Redirect reinicia la entrega en Nginx y no conserva de forma
+    # fiable el MIME ni los headers personalizados de dimensiones. Los WebP
+    # reducidos se transmiten directamente, sin decodificar ni cargar en RAM.
+    # Los originales, ZIP y checkpoints conservan su entrega acelerada.
     respuesta = _entregar_archivo(
         request, ruta, nombre, f"analisis-{id_analisis}-{tipo}-{variante}.webp",
+        acelerar=False, tipo_mime="image/webp",
     )
     respuesta["X-Image-Width"] = str(ancho)
     respuesta["X-Image-Height"] = str(alto)

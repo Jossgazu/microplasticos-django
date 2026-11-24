@@ -120,10 +120,29 @@ class MediaDerivadaTests(TestCase):
         self.login(self.otro)
         self.assertEqual(self.client.get(self.url()).status_code, 404)
         self.login(self.admin)
-        respuesta = self.client.get(self.url(), HTTP_X_PRIVATE_MEDIA_ACCEL="1")
-        self.assertEqual(respuesta.status_code, 200)
-        self.assertTrue(respuesta["X-Accel-Redirect"].startswith("/_private_media/analisis/derivados/"))
-        self.assertEqual(respuesta["X-Image-Width"], "2400")
+        # El proxy de producción activa X-Accel en todas las peticiones.
+        # Los derivados deben evitarlo para preservar MIME y dimensiones.
+        for tipo in ("original", "anotada"):
+            for variante, limite in TAMANOS.items():
+                with self.subTest(tipo=tipo, variante=variante):
+                    respuesta = self.client.get(self.url(tipo, variante), HTTP_X_PRIVATE_MEDIA_ACCEL="1")
+                    self.assertEqual(respuesta.status_code, 200)
+                    self.assertNotIn("X-Accel-Redirect", respuesta)
+                    self.assertEqual(respuesta["Content-Type"], "image/webp")
+                    self.assertEqual(respuesta["X-Image-Width"], "2400")
+                    self.assertEqual(respuesta["X-Image-Height"], "1200")
+                    self.assertEqual(respuesta["X-Content-Type-Options"], "nosniff")
+                    self.assertIn("no-store", respuesta["Cache-Control"])
+                    contenido = b"".join(respuesta.streaming_content)
+                    self.assertEqual(int(respuesta["Content-Length"]), len(contenido))
+                    self.assertEqual(contenido[:4], b"RIFF")
+                    self.assertEqual(contenido[8:12], b"WEBP")
+                    with Image.open(io.BytesIO(contenido)) as img:
+                        self.assertEqual(img.size, (limite, limite // 2))
+        original = self.client.get(reverse("analisis-private-media", args=[self.analisis.pk, "original"]),
+                                   HTTP_X_PRIVATE_MEDIA_ACCEL="1")
+        self.assertEqual(original.status_code, 200)
+        self.assertIn("X-Accel-Redirect", original)
 
     def test_no_amplia_y_reemplazo_fuente_invalida_derivados(self):
         ruta, _ = fuente(self.analisis, "original")
