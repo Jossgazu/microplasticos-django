@@ -423,6 +423,9 @@ class Particula(models.Model):
     confianza_n2 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
                                        validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n3 = models.CharField(max_length=20)
+    # Conservar el resultado original al registrar una revisión visual.
+    color_automatico = models.CharField(max_length=20, null=True, blank=True)
+    fecha_revision_color = models.DateTimeField(null=True, blank=True)
     confianza_n3 = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True,
                                       validators=[MinValueValidator(0), MaxValueValidator(1)])
     clase_n4 = models.CharField(max_length=20)
@@ -438,6 +441,8 @@ class Particula(models.Model):
     )
     # Calibración usada durante la inferencia, incluso si el área es de máscara.
     escala_um_por_pixel = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    # Históricos: escala almacenada no equivale a calibración certificada.
+    calibracion_verificada = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'PARTICULA'

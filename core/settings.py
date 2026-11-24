@@ -10,7 +10,9 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import math
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from environs import Env
@@ -206,6 +208,7 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
 ]))
 CORS_URLS_REGEX = r'^/api/'
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ['X-Image-Width', 'X-Image-Height', 'Retry-After']
 
 # En producción la SPA accede a /api/ mediante el proxy del mismo origen.
 # Conservamos también los orígenes explícitos para clientes que consulten
@@ -254,6 +257,11 @@ MODEL_CONFIDENCE = env.float('MODEL_CONFIDENCE', default=0.25)
 MODEL_IMAGE_SIZE = env.int('MODEL_IMAGE_SIZE', default=640)
 MODEL_DEVICE = env('MODEL_DEVICE', default='cpu')
 UM_POR_PIXEL = env.float('UM_POR_PIXEL', default=1.0)
+UM_POR_PIXEL_VERIFICADA = env.bool('UM_POR_PIXEL_VERIFICADA', default=False)
+if not math.isfinite(UM_POR_PIXEL) or not 0.000001 <= UM_POR_PIXEL <= 999999.999999:
+    raise ValueError('UM_POR_PIXEL debe ser una escala positiva finita representable en la base de datos.')
+if Decimal(str(UM_POR_PIXEL)) != Decimal(str(UM_POR_PIXEL)).quantize(Decimal("0.000001")):
+    raise ValueError('UM_POR_PIXEL admite como máximo seis decimales para conservar la escala usada.')
 
 # Detector auxiliar fijo, independiente del catálogo seleccionable de microplásticos.
 # Los pesos PyTorch pueden contener pickle: activar sólo tras verificar procedencia,

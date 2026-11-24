@@ -1,13 +1,12 @@
 import csv
 import json
 import logging
-import math
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, F, Max, Sum
+from django.db.models import Avg, Count, F, Max, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
@@ -51,6 +50,7 @@ from .serializers import (
     AnalisisReporteSerializer,
     AnalisisSerializer,
     DatasetAnalisisDetalleSerializer,
+    DatasetAnalisisReporteSerializer,
     DatasetAnalisisResumenSerializer,
     DatasetSerializer,
     EntrenamientoCreateSerializer,
@@ -60,6 +60,8 @@ from .serializers import (
     ModeloMetadatosActualizarSerializer,
     MuestraAdminActualizarSerializer,
     MuestraSerializer,
+    ParticulaColorRevisionSerializer,
+    ParticulaSerializer,
     RegistroSerializer,
     TokenObtainPairSerializer,
     UsuarioAdminCreateSerializer,
@@ -83,6 +85,7 @@ from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
 from .services.historial import historial_en_cache, invalidar_historial
 from .services.identificacion_cuadricula import codigo_cuadricula_archivo
 from .services.inferencia import ModeloNoDisponibleError
+from .services.mediciones_geometricas import diametro_equivalente_2d, dimensiones_caja_um
 from .services.modelos import (
     activar_modelo,
     catalogo_modelos,
@@ -640,6 +643,7 @@ class DatasetsAnalisisListView(StandardAPIView):
             OpenApiParameter("page_size", int, description="Entre 1 y 100, por defecto 6."),
             OpenApiParameter("codigo", str),
             OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("buscar", str, description="Código de muestra, nombre del lote, lugar o ID de dataset."),
             OpenApiParameter("estado", str, description="Estado agregado del lote."),
             OpenApiParameter("fecha_desde", str, description="Fecha de colecta YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha de colecta YYYY-MM-DD."),
@@ -670,8 +674,24 @@ class DatasetsAnalisisListView(StandardAPIView):
         if usuario and self.global_admin and not usuario.isdecimal():
             return self.error("usuario debe ser un ID numérico.", status=status.HTTP_400_BAD_REQUEST)
 
+        buscar = request.query_params.get("buscar", "").strip()
+        if len(buscar) > 200:
+            return self.error("La búsqueda admite hasta 200 caracteres.", status=status.HTTP_400_BAD_REQUEST)
+
         def calcular():
             lotes = lotes_con_totales(global_admin=self.global_admin, usuario=request.user)
+            if buscar:
+                coincidencia = (
+                    Q(fk_muestra__codigo__icontains=buscar)
+                    | Q(nombre__icontains=buscar)
+                    | Q(fk_muestra__punto_monitoreo__icontains=buscar)
+                )
+                id_texto = buscar.removeprefix("#")
+                if id_texto.isascii() and id_texto.isdecimal() and len(id_texto) <= 10:
+                    id_buscado = int(id_texto)
+                    if 0 < id_buscado <= 2147483647:
+                        coincidencia |= Q(pk=id_buscado)
+                lotes = lotes.filter(coincidencia)
             if request.query_params.get("codigo"):
                 lotes = lotes.filter(
                     fk_muestra__codigo__icontains=request.query_params["codigo"]
@@ -800,6 +820,60 @@ class DatasetsAnalisisDetailView(StandardAPIView):
         return self.response(datos)
 
 
+class DatasetsAnalisisReporteView(StandardAPIView):
+    """Agrupa los detalles completos para revisar un lote en una petición."""
+    permission_classes = [IsAuthenticated]
+    global_admin = False
+
+    @extend_schema(
+        tags=["Datasets de análisis"],
+        operation_id="datasets_analisis_reporte",
+        summary="Consultar el reporte agrupado de un lote",
+        responses={200: DatasetAnalisisReporteSerializer, 404: None},
+    )
+    def get(self, request, pk):
+        lote = get_object_or_404(
+            lotes_con_totales(global_admin=self.global_admin, usuario=request.user),
+            pk=pk,
+        )
+        totales = totales_particulas_lotes([lote])
+        dataset = resumen_lote(lote, request, totales.get(pk, 0))
+        dataset["analisis"] = imagenes_lote(lote, request)
+        # Congelar la pertenencia de esta lectura: un análisis que termine
+        # entre consultas aparecerá en el siguiente reporte, no a medias.
+        ids_completados = [
+            item["id_analisis"] for item in dataset["analisis"]
+            if item["estado"] == "COMPLETADO"
+        ]
+        completados = (
+            Analisis.objects.filter(
+                fk_dataset=lote, fk_muestra_id=lote.fk_muestra_id,
+                fk_usuario_id=lote.fk_usuario_id, estado="COMPLETADO",
+                pk__in=ids_completados,
+            )
+            .select_related("fk_muestra")
+            .prefetch_related("particulas", "casillas__particulas", "archivos_media")
+            .order_by("-fecha_analisis", "-pk")
+        )
+        details = AnalisisSerializer(completados, many=True, context={"request": request})
+        # Sin caché del reporte: una corrección de color debe leerse de inmediato.
+        return self.response({"dataset": dataset, "details": details.data})
+
+
+class AdminDatasetsAnalisisReporteView(DatasetsAnalisisReporteView):
+    permission_classes = [IsAuthenticated, EsAdministrador]
+    global_admin = True
+
+    @extend_schema(
+        tags=["Administración", "Datasets de análisis"],
+        operation_id="admin_datasets_analisis_reporte",
+        summary="Consultar el reporte agrupado de un lote de cualquier usuario",
+        responses={200: DatasetAnalisisReporteSerializer, 403: None, 404: None},
+    )
+    def get(self, request, pk):
+        return super().get(request, pk)
+
+
 class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
     permission_classes = [IsAuthenticated, EsAdministrador]
     global_admin = True
@@ -816,6 +890,7 @@ class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
             OpenApiParameter("page_size", int),
             OpenApiParameter("codigo", str),
             OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("buscar", str),
             OpenApiParameter("estado", str),
             OpenApiParameter("usuario", int, description="Filtrar por ID del dueño."),
         ],
@@ -926,6 +1001,33 @@ class AnalisisDetailView(StandardAPIView):
         )
         serializer = AnalisisSerializer(analisis, context={"request": request})
         return self.response(serializer.data)
+
+
+class ParticulaColorRevisionView(StandardAPIView):
+    """Corrección explícita por inspección visual; no altera el resultado YOLO."""
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser]
+
+    @extend_schema(request=ParticulaColorRevisionSerializer, responses=ParticulaSerializer)
+    def patch(self, request, pk):
+        serializer = ParticulaColorRevisionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error("Selecciona una categoría de color válida.", status=status.HTTP_400_BAD_REQUEST)
+        color = serializer.validated_data["color"]
+        with transaction.atomic():
+            visibles = Particula.objects.select_related("fk_analisis").filter(fk_analisis__fk_usuario=request.user)
+            particula = get_object_or_404(visibles.select_for_update(), pk=pk)
+            if particula.fk_analisis.estado != "COMPLETADO":
+                return self.error("El análisis todavía no está completado.", status=status.HTTP_409_CONFLICT)
+            if particula.color_automatico is None:
+                particula.color_automatico = particula.clase_n3
+            particula.clase_n3 = color
+            particula.fecha_revision_color = timezone.now()
+            particula.save(update_fields=["clase_n3", "color_automatico", "fecha_revision_color"])
+            propietario = particula.fk_analisis.fk_usuario_id
+            transaction.on_commit(lambda: invalidar_historial(propietario))
+            transaction.on_commit(lambda: invalidar_datasets_analisis(propietario))
+        return self.response(ParticulaSerializer(particula).data)
 
 
 class AnalisisReporteView(StandardAPIView):
@@ -1393,34 +1495,12 @@ class ResultadosExportarView(StandardAPIView):
         No estimar µm/px desde el área: puede proceder de una máscara y no
         equivaler al área de la caja. Sin escala almacenada, dejar vacío.
         """
-        bbox = particula.bbox_xyxy
-        escala = particula.escala_um_por_pixel
-        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or escala is None:
-            return "", ""
-        try:
-            coordenadas = [float(v) for v in bbox]
-            factor = float(escala)
-            ancho = coordenadas[2] - coordenadas[0]
-            alto = coordenadas[3] - coordenadas[1]
-            if not all(math.isfinite(v) for v in (*coordenadas, factor)):
-                return "", ""
-            if factor <= 0 or ancho <= 0 or alto <= 0:
-                return "", ""
-        except (TypeError, ValueError, OverflowError):
-            return "", ""
-        return max(ancho, alto) * factor, min(ancho, alto) * factor
+        return dimensiones_caja_um(particula) or ("", "")
 
     @staticmethod
     def _diametro_equivalente_2d(particula):
         """Diámetro de círculo con igual área de máscara, NO diámetro 3D."""
-        if not particula.segmentacion_xy or particula.escala_um_por_pixel is None:
-            return None
-        try:
-            area = float(particula.area_um2)
-            escala = float(particula.escala_um_por_pixel)
-        except (ValueError, TypeError, OverflowError):
-            return None
-        return 2 * math.sqrt(area / math.pi) if math.isfinite(area) and area > 0 and math.isfinite(escala) and escala > 0 else None
+        return diametro_equivalente_2d(particula)
 
     def _filas(self, particulas, *, formato="laboratorio"):
         writer = csv.writer(Echo(), delimiter=";")

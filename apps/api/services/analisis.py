@@ -66,6 +66,11 @@ def ejecutar_analisis(analisis: Analisis) -> Analisis:
                 Decimal(str(detector["escala_um_por_pixel"]))
                 if detector.get("escala_um_por_pixel") is not None else None
             ),
+            calibracion_verificada=(
+                settings.UM_POR_PIXEL_VERIFICADA
+                and detector.get("escala_um_por_pixel") is not None
+                and float(detector["escala_um_por_pixel"]) == settings.UM_POR_PIXEL
+            ),
         )
         for detector in resultado["detecciones"]
     ]

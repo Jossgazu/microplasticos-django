@@ -10,7 +10,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from .models import Analisis, Dataset, Muestra, Particula, Usuario
+from .models import Analisis, Casilla, Dataset, MediaImagen, Muestra, Particula, Rol, Usuario
 from .services.datasets_analisis import invalidar_datasets_analisis
 from .tasks import procesar_imagen
 from .tests import APIBaseTestCase, imagen_prueba
@@ -115,6 +115,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         imagen_ajena = self.crear_imagen(ajena)
         lote_ajeno = imagen_ajena.fk_dataset
         self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/", {"buscar": "PRIVADA-DATASET"}).data["count"], 0)
         self.assertEqual(
             self.client.get(f"/api/v1/datasets-analisis/{lote_ajeno.pk}/").status_code,
             status.HTTP_404_NOT_FOUND,
@@ -146,6 +147,30 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{lote_ajeno.pk}/")
         self.assertEqual(detalle.status_code, status.HTTP_200_OK)
         self.assertEqual(len(detalle.data["results"]["analisis"]), 1)
+
+    def test_busqueda_general_por_nombre_codigo_lugar_id_y_filtros(self):
+        self.dataset.nombre = "Campaña ambiental noviembre"
+        self.dataset.save(update_fields=["nombre"])
+        self.muestra.punto_monitoreo = "Cayma, Arequipa"
+        self.muestra.save(update_fields=["punto_monitoreo"])
+        self.crear_imagen()
+        otro = self.crear_lote(self.muestra, nombre="Campaña diciembre")
+        for buscar, esperados in [
+            ("ambiental", {self.dataset.pk}),
+            ("cayma", {self.dataset.pk, otro.pk}),
+            (self.muestra.codigo, {self.dataset.pk, otro.pk}),
+            (f"#{otro.pk}", {otro.pk}),
+            ("no existe", set()),
+        ]:
+            with self.subTest(buscar=buscar):
+                respuesta = self.client.get("/api/v1/datasets-analisis/", {"buscar": buscar})
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertEqual({r["id_dataset"] for r in respuesta.data["results"]}, esperados)
+        respuesta = self.client.get("/api/v1/datasets-analisis/", {
+            "buscar": "campaña", "estado": "COMPLETADO", "punto_monitoreo": "Arequipa",
+        })
+        self.assertEqual([r["id_dataset"] for r in respuesta.data["results"]], [self.dataset.pk])
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/", {"buscar": "x" * 201}).status_code, 400)
 
     def test_paginacion_y_filtros_sin_serializar_historial_completo(self):
         for indice in range(1, 101):
@@ -352,6 +377,100 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             status.HTTP_401_UNAUTHORIZED,
         )
 
+    def test_reporte_agrupado_conserva_contratos_y_aisla_lotes(self):
+        primera = self.crear_imagen(indice=1)
+        self.crear_particula(primera)
+        segunda = self.crear_imagen(indice=2)
+        pendiente = self.crear_imagen(indice=3, estado="EN_COLA")
+        error = self.crear_imagen(indice=4, estado="ERROR")
+        otro_lote = self.crear_lote(self.muestra)
+        ajena = self.crear_imagen(dataset=otro_lote, indice=5)
+        self.crear_particula(ajena)
+        url = f"/api/v1/datasets-analisis/{self.dataset.pk}/"
+        respuesta = self.client.get(url + "reporte/")
+        self.assertEqual(respuesta.status_code, 200)
+        reporte = respuesta.data["results"]
+        self.assertEqual(reporte["dataset"], self.client.get(url).data["results"])
+        self.assertEqual(
+            [i["id_analisis"] for i in reporte["dataset"]["analisis"]],
+            [error.pk, pendiente.pk, segunda.pk, primera.pk],
+        )
+        self.assertEqual(
+            reporte["details"],
+            [
+                self.client.get(f"/api/v1/analisis/{imagen.pk}/").data["results"]
+                for imagen in (segunda, primera)
+            ],
+        )
+        self.assertEqual(
+            self.client.get(f"/api/v1/datasets-analisis/{otro_lote.pk}/reporte/").data["results"]["details"][0]["id_analisis"],
+            ajena.pk,
+        )
+
+    def test_reporte_permisos_propietario_administrador_y_anonimo(self):
+        self.crear_imagen()
+        url = f"/api/v1/datasets-analisis/{self.dataset.pk}/reporte/"
+        admin_url = f"/api/v1/admin/datasets-analisis/{self.dataset.pk}/reporte/"
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(admin_url).status_code, 403)
+        otro = Usuario.objects.create_user(
+            username="otro-reporte", email="otro-reporte@example.com",
+            password="ClaveSegura2026!", nombres="Otro", apellidos="Usuario", fk_rol=self.rol,
+        )
+        self.client.force_authenticate(user=otro)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(admin_url).status_code, 403)
+        admin = Usuario.objects.create_user(
+            username="admin-reporte", email="admin-reporte@example.com",
+            password="ClaveSegura2026!", nombres="Admin", apellidos="Usuario",
+            fk_rol=Rol.objects.get_or_create(nombre="ADMINISTRADOR")[0],
+        )
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        reporte = self.client.get(admin_url)
+        self.assertEqual(reporte.status_code, 200)
+        self.assertEqual(reporte.data["results"]["dataset"]["usuario"]["id_usuario"], self.usuario.pk)
+        self.assertEqual(len(reporte.data["results"]["details"]), 1)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get(admin_url).status_code, 401)
+
+    def test_reporte_100_imagenes_con_particulas_casillas_media_sin_n_mas_uno(self):
+        def crear_imagen_completa(indice):
+            imagen = self.crear_imagen(indice=indice)
+            casilla = Casilla.objects.create(
+                fk_analisis=imagen, indice=1, etiqueta="C1",
+                bbox_xyxy=[0, 0, 100, 100], confianza=0.9,
+            )
+            particula = self.crear_particula(imagen)
+            particula.bbox_xyxy = [10, 10, 20, 20]
+            particula.fk_casilla = casilla
+            particula.save(update_fields=["bbox_xyxy", "fk_casilla"])
+            MediaImagen.registrar(imagen, "ORIGINAL")
+            MediaImagen.registrar(imagen, "ANOTADA")
+            return imagen
+
+        url = f"/api/v1/datasets-analisis/{self.dataset.pk}/reporte/"
+        primera = crear_imagen_completa(1)
+        with CaptureQueriesContext(connection) as consultas_una:
+            self.assertEqual(self.client.get(url).status_code, 200)
+        imagenes = [primera] + [crear_imagen_completa(i) for i in range(2, 101)]
+        with CaptureQueriesContext(connection) as consultas_cien:
+            respuesta = self.client.get(url)
+        self.assertEqual(respuesta.status_code, 200)
+        reporte = respuesta.data["results"]
+        self.assertEqual(reporte["dataset"]["total_imagenes"], 100)
+        self.assertEqual(reporte["dataset"]["total_particulas"], 100)
+        self.assertEqual([d["id_analisis"] for d in reporte["details"]], [i.pk for i in reversed(imagenes)])
+        for detalle in reporte["details"]:
+            self.assertEqual(len(detalle["particulas"]), 1)
+            self.assertEqual(detalle["casillas"][0]["cantidad_particulas"], 1)
+            self.assertEqual(len(detalle["archivos_media"]), 2)
+            self.assertNotIn("ruta_archivo", detalle["archivos_media"][0])
+            self.assertIn("/api/v1/private-media/", detalle["ruta_imagen_original"])
+        self.assertEqual(len(consultas_cien), len(consultas_una), "El reporte no debe provocar N+1")
+        self.assertLessEqual(len(consultas_cien), 8)
+
     def test_nuevas_rutas_aparecen_en_swagger(self):
         esquema = self.client.get("/api/schema/", HTTP_ACCEPT="application/json").json()
         for ruta in (
@@ -359,5 +478,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
             "/api/v1/datasets-analisis/{id}/",
             "/api/v1/admin/datasets-analisis/",
             "/api/v1/admin/datasets-analisis/{id}/",
+            "/api/v1/datasets-analisis/{id}/reporte/",
+            "/api/v1/admin/datasets-analisis/{id}/reporte/",
         ):
             self.assertIn(ruta, esquema["paths"])

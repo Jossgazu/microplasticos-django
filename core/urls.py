@@ -27,6 +27,7 @@ from apps.api.private_media import (
     dataset_private_media,
     entrenamiento_private_media,
 )
+from apps.api.private_media_derivados import analisis_private_media_derivado
 
 from .health import healthz
 
@@ -43,6 +44,11 @@ urlpatterns = [
         'api/docs/redoc/',
         SpectacularRedocView.as_view(url_name='schema'),
         name='redoc',
+    ),
+    path(
+        'api/v1/private-media/analisis/<int:id_analisis>/<str:tipo>/<str:variante>/',
+        analisis_private_media_derivado,
+        name='analisis-private-media-derivado',
     ),
     path(
         'api/v1/private-media/analisis/<int:id_analisis>/<str:tipo>/',

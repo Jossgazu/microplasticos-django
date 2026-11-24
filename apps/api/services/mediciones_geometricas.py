@@ -44,6 +44,36 @@ def _tiene_mascara(particula: Any) -> bool:
     return math.isfinite(doble_area) and abs(doble_area) > 0
 
 
+def dimensiones_caja_um(particula: Any) -> tuple[float, float] | None:
+    """Lados mayor y menor del bbox; no representa el eje de una fibra."""
+    caja = getattr(particula, "bbox_xyxy", None)
+    escala = _positivo_finito(getattr(particula, "escala_um_por_pixel", None))
+    if escala is None or not isinstance(caja, (list, tuple)) or len(caja) != 4:
+        return None
+    if any(isinstance(v, bool) for v in caja):
+        return None
+    try:
+        x1, y1, x2, y2 = map(float, caja)
+        if not all(map(math.isfinite, (x1, y1, x2, y2))):
+            return None
+        lados = ((x2 - x1) * escala, (y2 - y1) * escala)
+        if all(_positivo_finito(v) is not None for v in lados):
+            return max(lados), min(lados)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def diametro_equivalente_2d(particula: Any) -> float | None:
+    """Círculo de igual área segmentada; no es diámetro transversal."""
+    if not _tiene_mascara(particula) or _positivo_finito(
+        getattr(particula, "escala_um_por_pixel", None)
+    ) is None:
+        return None
+    area = _positivo_finito(getattr(particula, "area_um2", None))
+    return _positivo_finito(2 * math.sqrt(area / math.pi)) if area is not None else None
+
+
 def estimar_volumen_particula(
     particula: Any,
     *,
