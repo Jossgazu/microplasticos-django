@@ -115,6 +115,7 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         imagen_ajena = self.crear_imagen(ajena)
         lote_ajeno = imagen_ajena.fk_dataset
         self.assertEqual(self.client.get("/api/v1/datasets-analisis/").data["count"], 1)
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/", {"buscar": "PRIVADA-DATASET"}).data["count"], 0)
         self.assertEqual(
             self.client.get(f"/api/v1/datasets-analisis/{lote_ajeno.pk}/").status_code,
             status.HTTP_404_NOT_FOUND,
@@ -146,6 +147,30 @@ class DatasetsAnalisisTests(APIBaseTestCase):
         detalle = self.client.get(f"/api/v1/admin/datasets-analisis/{lote_ajeno.pk}/")
         self.assertEqual(detalle.status_code, status.HTTP_200_OK)
         self.assertEqual(len(detalle.data["results"]["analisis"]), 1)
+
+    def test_busqueda_general_por_nombre_codigo_lugar_id_y_filtros(self):
+        self.dataset.nombre = "Campaña ambiental noviembre"
+        self.dataset.save(update_fields=["nombre"])
+        self.muestra.punto_monitoreo = "Cayma, Arequipa"
+        self.muestra.save(update_fields=["punto_monitoreo"])
+        self.crear_imagen()
+        otro = self.crear_lote(self.muestra, nombre="Campaña diciembre")
+        for buscar, esperados in [
+            ("ambiental", {self.dataset.pk}),
+            ("cayma", {self.dataset.pk, otro.pk}),
+            (self.muestra.codigo, {self.dataset.pk, otro.pk}),
+            (f"#{otro.pk}", {otro.pk}),
+            ("no existe", set()),
+        ]:
+            with self.subTest(buscar=buscar):
+                respuesta = self.client.get("/api/v1/datasets-analisis/", {"buscar": buscar})
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertEqual({r["id_dataset"] for r in respuesta.data["results"]}, esperados)
+        respuesta = self.client.get("/api/v1/datasets-analisis/", {
+            "buscar": "campaña", "estado": "COMPLETADO", "punto_monitoreo": "Arequipa",
+        })
+        self.assertEqual([r["id_dataset"] for r in respuesta.data["results"]], [self.dataset.pk])
+        self.assertEqual(self.client.get("/api/v1/datasets-analisis/", {"buscar": "x" * 201}).status_code, 400)
 
     def test_paginacion_y_filtros_sin_serializar_historial_completo(self):
         for indice in range(1, 101):

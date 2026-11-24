@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, F, Max, Sum
+from django.db.models import Avg, Count, F, Max, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
@@ -643,6 +643,7 @@ class DatasetsAnalisisListView(StandardAPIView):
             OpenApiParameter("page_size", int, description="Entre 1 y 100, por defecto 6."),
             OpenApiParameter("codigo", str),
             OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("buscar", str, description="Código de muestra, nombre del lote, lugar o ID de dataset."),
             OpenApiParameter("estado", str, description="Estado agregado del lote."),
             OpenApiParameter("fecha_desde", str, description="Fecha de colecta YYYY-MM-DD."),
             OpenApiParameter("fecha_hasta", str, description="Fecha de colecta YYYY-MM-DD."),
@@ -673,8 +674,24 @@ class DatasetsAnalisisListView(StandardAPIView):
         if usuario and self.global_admin and not usuario.isdecimal():
             return self.error("usuario debe ser un ID numérico.", status=status.HTTP_400_BAD_REQUEST)
 
+        buscar = request.query_params.get("buscar", "").strip()
+        if len(buscar) > 200:
+            return self.error("La búsqueda admite hasta 200 caracteres.", status=status.HTTP_400_BAD_REQUEST)
+
         def calcular():
             lotes = lotes_con_totales(global_admin=self.global_admin, usuario=request.user)
+            if buscar:
+                coincidencia = (
+                    Q(fk_muestra__codigo__icontains=buscar)
+                    | Q(nombre__icontains=buscar)
+                    | Q(fk_muestra__punto_monitoreo__icontains=buscar)
+                )
+                id_texto = buscar.removeprefix("#")
+                if id_texto.isascii() and id_texto.isdecimal() and len(id_texto) <= 10:
+                    id_buscado = int(id_texto)
+                    if 0 < id_buscado <= 2147483647:
+                        coincidencia |= Q(pk=id_buscado)
+                lotes = lotes.filter(coincidencia)
             if request.query_params.get("codigo"):
                 lotes = lotes.filter(
                     fk_muestra__codigo__icontains=request.query_params["codigo"]
@@ -873,6 +890,7 @@ class AdminDatasetsAnalisisListView(DatasetsAnalisisListView):
             OpenApiParameter("page_size", int),
             OpenApiParameter("codigo", str),
             OpenApiParameter("punto_monitoreo", str),
+            OpenApiParameter("buscar", str),
             OpenApiParameter("estado", str),
             OpenApiParameter("usuario", int, description="Filtrar por ID del dueño."),
         ],
