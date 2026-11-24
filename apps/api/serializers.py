@@ -267,6 +267,14 @@ class DatasetAnalisisDetalleSerializer(DatasetAnalisisResumenSerializer):
     analisis = DatasetAnalisisImagenSerializer(many=True)
 
 
+class ParticulaColorRevisionSerializer(serializers.Serializer):
+    color = serializers.ChoiceField(choices=(
+        "TRANSPARENTE", "MARRON", "AZUL", "ROJO", "VERDE",
+        "AMARILLO", "NEGRO", "BLANCO", "GRIS", "CIAN", "MAGENTA",
+        "VIOLETA", "NARANJA", "INDETERMINADO", "OTRO",
+    ))
+
+
 class ParticulaSerializer(serializers.ModelSerializer):
     id_casilla = serializers.IntegerField(source="fk_casilla_id", read_only=True, allow_null=True)
     area_um2 = serializers.DecimalField(
@@ -290,6 +298,8 @@ class ParticulaSerializer(serializers.ModelSerializer):
             "clase_n2",
             "confianza_n2",
             "clase_n3",
+            "color_automatico",
+            "fecha_revision_color",
             "confianza_n3",
             "clase_n4",
             "confianza_n4",
@@ -298,6 +308,7 @@ class ParticulaSerializer(serializers.ModelSerializer):
             "color_rgb",
             "fuente_color",
             "escala_um_por_pixel",
+            "calibracion_verificada",
         )
         read_only_fields = fields
 

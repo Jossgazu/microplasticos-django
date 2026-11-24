@@ -105,6 +105,10 @@ class ServicioYOLO:
             return "GRIS"
         hue, _, _ = colorsys.rgb_to_hsv(rojo / 255, verde / 255, azul / 255)
         angulo = hue * 360
+        # Marrón aparente: matiz cálido y luminosidad moderada/baja.
+        # Transparencia no es deducible de un RGB promedio; requiere revisión.
+        if 15 <= angulo < 50 and maximo < 185 and (maximo - minimo) / maximo >= 0.25:
+            return "MARRON"
         if angulo < 15 or angulo >= 345:
             return "ROJO"
         if angulo < 70:

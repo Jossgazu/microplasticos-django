@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 from .casillas import asociaciones_casillas_vigentes
 from .identificacion_cuadricula import codigo_cuadricula_archivo
+from .mediciones_geometricas import _positivo_finito, diametro_equivalente_2d, dimensiones_caja_um
 
 
 def _numero(valor, decimales=1):
@@ -128,33 +129,12 @@ def _miniatura(analisis, *, particulas=None):
 
 
 def _dimensiones_caja(particula):
-    caja = particula.bbox_xyxy
-    escala = particula.escala_um_por_pixel
-    if not isinstance(caja, (list, tuple)) or len(caja) != 4 or escala is None:
-        return None
-    try:
-        x1, y1, x2, y2 = [float(numero) for numero in caja]
-        factor = float(escala)
-        if not all(map(math.isfinite, (x1, y1, x2, y2, factor))) or x2 <= x1 or y2 <= y1 or factor <= 0:
-            return None
-        dimensiones = max(x2 - x1, y2 - y1) * factor, min(x2 - x1, y2 - y1) * factor
-        return dimensiones if all(math.isfinite(valor) and valor > 0 for valor in dimensiones) else None
-    except (ValueError, TypeError, OverflowError):
-        return None
+    return dimensiones_caja_um(particula)
 
 
 def _diametro_equivalente_2d(particula):
     """Diámetro del círculo de área 2D equivalente, solo con máscara y escala."""
-    if not particula.segmentacion_xy or particula.escala_um_por_pixel is None:
-        return None
-    try:
-        area = float(particula.area_um2)
-        escala = float(particula.escala_um_por_pixel)
-        if all(map(math.isfinite, (area, escala))) and area > 0 and escala > 0:
-            return 2 * math.sqrt(area / math.pi)
-    except (TypeError, ValueError, OverflowError):
-        pass
-    return None
+    return diametro_equivalente_2d(particula)
 
 
 def _color(particula):
@@ -223,6 +203,8 @@ def contexto_informe(analisis, *, particula_ids=None):
     modelos = set()
     canales = set()
     sin_calibracion = 0
+    escala_no_verificada = 0
+    colores_revisados = 0
     colores = Counter()
     total_mascaras = 0
 
@@ -283,8 +265,12 @@ def contexto_informe(analisis, *, particula_ids=None):
                 confianzas.append(confianza)
             if particula.area_um2 is not None:
                 areas.append(float(particula.area_um2))
-            if particula.escala_um_por_pixel is None:
+            if _positivo_finito(particula.escala_um_por_pixel) is None:
                 sin_calibracion += 1
+            elif not particula.calibracion_verificada:
+                escala_no_verificada += 1
+            if particula.fecha_revision_color is not None:
+                colores_revisados += 1
             if particula.fuente_color == "MASCARA":
                 total_mascaras += 1
             if particula.clase_n3:
@@ -377,6 +363,8 @@ def contexto_informe(analisis, *, particula_ids=None):
         "modelos": ", ".join(sorted(modelos)),
         "canales": ", ".join(sorted(canales)),
         "sin_calibracion": sin_calibracion,
+        "escala_no_verificada": escala_no_verificada,
+        "colores_revisados": colores_revisados,
         "total_mascaras": total_mascaras,
         "colores_resumen": colores_resumen,
     }

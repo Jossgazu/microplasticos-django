@@ -1,7 +1,6 @@
 import csv
 import json
 import logging
-import math
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -60,6 +59,8 @@ from .serializers import (
     ModeloMetadatosActualizarSerializer,
     MuestraAdminActualizarSerializer,
     MuestraSerializer,
+    ParticulaColorRevisionSerializer,
+    ParticulaSerializer,
     RegistroSerializer,
     TokenObtainPairSerializer,
     UsuarioAdminCreateSerializer,
@@ -83,6 +84,7 @@ from .services.entrenamiento import activar_entrenamiento, iniciar_entrenamiento
 from .services.historial import historial_en_cache, invalidar_historial
 from .services.identificacion_cuadricula import codigo_cuadricula_archivo
 from .services.inferencia import ModeloNoDisponibleError
+from .services.mediciones_geometricas import diametro_equivalente_2d, dimensiones_caja_um
 from .services.modelos import (
     activar_modelo,
     catalogo_modelos,
@@ -928,6 +930,33 @@ class AnalisisDetailView(StandardAPIView):
         return self.response(serializer.data)
 
 
+class ParticulaColorRevisionView(StandardAPIView):
+    """Corrección explícita por inspección visual; no altera el resultado YOLO."""
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser]
+
+    @extend_schema(request=ParticulaColorRevisionSerializer, responses=ParticulaSerializer)
+    def patch(self, request, pk):
+        serializer = ParticulaColorRevisionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error("Selecciona una categoría de color válida.", status=status.HTTP_400_BAD_REQUEST)
+        color = serializer.validated_data["color"]
+        with transaction.atomic():
+            visibles = Particula.objects.select_related("fk_analisis").filter(fk_analisis__fk_usuario=request.user)
+            particula = get_object_or_404(visibles.select_for_update(), pk=pk)
+            if particula.fk_analisis.estado != "COMPLETADO":
+                return self.error("El análisis todavía no está completado.", status=status.HTTP_409_CONFLICT)
+            if particula.color_automatico is None:
+                particula.color_automatico = particula.clase_n3
+            particula.clase_n3 = color
+            particula.fecha_revision_color = timezone.now()
+            particula.save(update_fields=["clase_n3", "color_automatico", "fecha_revision_color"])
+            propietario = particula.fk_analisis.fk_usuario_id
+            transaction.on_commit(lambda: invalidar_historial(propietario))
+            transaction.on_commit(lambda: invalidar_datasets_analisis(propietario))
+        return self.response(ParticulaSerializer(particula).data)
+
+
 class AnalisisReporteView(StandardAPIView):
     permission_classes = [IsAuthenticated]
 
@@ -1393,34 +1422,12 @@ class ResultadosExportarView(StandardAPIView):
         No estimar µm/px desde el área: puede proceder de una máscara y no
         equivaler al área de la caja. Sin escala almacenada, dejar vacío.
         """
-        bbox = particula.bbox_xyxy
-        escala = particula.escala_um_por_pixel
-        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or escala is None:
-            return "", ""
-        try:
-            coordenadas = [float(v) for v in bbox]
-            factor = float(escala)
-            ancho = coordenadas[2] - coordenadas[0]
-            alto = coordenadas[3] - coordenadas[1]
-            if not all(math.isfinite(v) for v in (*coordenadas, factor)):
-                return "", ""
-            if factor <= 0 or ancho <= 0 or alto <= 0:
-                return "", ""
-        except (TypeError, ValueError, OverflowError):
-            return "", ""
-        return max(ancho, alto) * factor, min(ancho, alto) * factor
+        return dimensiones_caja_um(particula) or ("", "")
 
     @staticmethod
     def _diametro_equivalente_2d(particula):
         """Diámetro de círculo con igual área de máscara, NO diámetro 3D."""
-        if not particula.segmentacion_xy or particula.escala_um_por_pixel is None:
-            return None
-        try:
-            area = float(particula.area_um2)
-            escala = float(particula.escala_um_por_pixel)
-        except (ValueError, TypeError, OverflowError):
-            return None
-        return 2 * math.sqrt(area / math.pi) if math.isfinite(area) and area > 0 and math.isfinite(escala) and escala > 0 else None
+        return diametro_equivalente_2d(particula)
 
     def _filas(self, particulas, *, formato="laboratorio"):
         writer = csv.writer(Echo(), delimiter=";")

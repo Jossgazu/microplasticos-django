@@ -123,6 +123,44 @@ class ExportacionSeleccionadaTests(APITestCase):
         self.assertEqual(len(cabecera), 10)
         self.assertEqual(fila[3:5], ["FRAGMENTO", "ROJO"])
 
+    def test_revision_color_conserva_original_y_exporta_color_revisado(self):
+        url = f"/api/v1/particulas/{self.p1.pk}/color/"
+        for color in ("TRANSPARENTE", "MARRON"):
+            with self.captureOnCommitCallbacks(execute=True):
+                respuesta = self.client.patch(url, {"color": color}, format="json")
+            self.assertEqual(respuesta.status_code, 200)
+            self.p1.refresh_from_db()
+            self.assertEqual(self.p1.color_automatico, "AZUL")
+            self.assertEqual(self.p1.clase_n3, color)
+            self.assertIsNotNone(self.p1.fecha_revision_color)
+            self.assertEqual(self.p1.bbox_xyxy, [10, 20, 50, 100])
+            self.assertEqual(str(self.p1.escala_um_por_pixel), "0.500000")
+            self.assertEqual(self.p1.clase_n4, "FIBRA")
+            self.assertFalse(self.p1.calibracion_verificada)
+            filas = self.leer_csv(self.exportar([self.p1.pk]))
+            self.assertEqual(filas[2][4], color)
+            filas = self.leer_csv(self.client.get("/api/v1/resultados/exportar/", {"analisis": self.a1.pk}))
+            self.assertEqual(filas[2][4], color)
+            pdf = self.exportar([self.p1.pk], formato="pdf", HTTP_ACCEPT="application/pdf")
+            self.assertEqual(pdf.status_code, 200)
+            contenido = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
+            self.assertIn(color, contenido)
+
+    def test_revision_color_no_permite_mutacion_ajena_ni_payload_invalido(self):
+        url = f"/api/v1/particulas/{self.p1.pk}/color/"
+        for usuario, esperado in ((None, 401), (self.ajeno, 404), (self.admin, 404)):
+            self.client.force_authenticate(usuario)
+            self.assertEqual(self.client.patch(url, {"color": "MARRON"}, format="json").status_code, esperado)
+        self.client.force_authenticate(self.dueno)
+        for datos in ({"color": "INVENTADO"}, [], {"color": None}, {}):
+            self.assertEqual(self.client.patch(url, datos, format="json").status_code, 400)
+        self.a1.estado = "EN_PROCESO"
+        self.a1.save(update_fields=["estado"])
+        self.assertEqual(self.client.patch(url, {"color": "MARRON"}, format="json").status_code, 409)
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.clase_n3, "AZUL")
+        self.assertIsNone(self.p1.color_automatico)
+
     def test_csv_convierte_medidas_fraccionarias_con_seis_decimales(self):
         self.p1.bbox_xyxy = [10, 20, 41.25, 971.65]
         self.p1.save(update_fields=["bbox_xyxy"])

@@ -333,7 +333,7 @@ class ExportacionPdfTests(TestCase):
         for texto in (
             "Detalle de detecciones", "Resumen cuantitativo", "Registro visual",
             "Método y alcance", "Altura total µm", "no constituye identificación química",
-            "1 detección(es) no registraron escala individual",
+            "Sin escala válida: 1", "Con escala nominal no verificada: 1",
         ):
             with self.subTest(texto=texto):
                 self.assertIn(texto, html)

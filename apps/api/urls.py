@@ -23,6 +23,7 @@ from .views import (
     ModelosCatalogoView,
     MuestraDetailView,
     MuestraListCreateView,
+    ParticulaColorRevisionView,
     PerfilView,
     RegistroView,
     ResultadosExportarPdfView,
@@ -65,6 +66,7 @@ urlpatterns = [
     ),
     path("analisis/", AnalisisListCreateView.as_view(), name="analisis"),
     path("analisis/<int:pk>/", AnalisisDetailView.as_view(), name="analisis-detail"),
+    path("particulas/<int:pk>/color/", ParticulaColorRevisionView.as_view(), name="particula-color"),
     path(
         "analisis/<int:pk>/reporte/",
         AnalisisReporteView.as_view(),
