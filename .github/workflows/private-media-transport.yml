@@ -1,0 +1,38 @@
+name: Private media transport
+
+on:
+  push:
+    paths:
+      - "apps/api/private_media*.py"
+      - "apps/api/test_*media*.py"
+      - "apps/api/services/media_derivados.py"
+      - "docker/nginx.conf"
+      - ".github/workflows/private-media-transport.yml"
+  pull_request:
+    paths:
+      - "apps/api/private_media*.py"
+      - "apps/api/test_*media*.py"
+      - "apps/api/services/media_derivados.py"
+      - "docker/nginx.conf"
+      - ".github/workflows/private-media-transport.yml"
+
+jobs:
+  private-media-nginx:
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: testing-only-not-for-production
+      ALLOWED_HOSTS: localhost,127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar Nginx y dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          uv sync --frozen
+      - name: Verificar transporte HTTP privado
+        run: |
+          command -v nginx
+          uv run --frozen python manage.py test apps.api.test_media_derivados apps.api.test_private_media apps.api.test_nginx_media_transport --settings=core.test_settings --verbosity=2
