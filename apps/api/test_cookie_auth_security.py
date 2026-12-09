@@ -15,7 +15,6 @@ from rest_framework_simplejwt.tokens import RefreshToken, UntypedToken
 
 from .models import Rol, Usuario
 
-
 FRONTEND = "https://microplasticosvee.netlify.app"
 API = "/api/v1/auth/"
 CLAVE = "ClaveSegura2026!"

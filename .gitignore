@@ -197,7 +197,8 @@ trabajo/
 scripts/
 frontend/
 code/
-.github/
+.github/*
+!.github/workflows/
 
 # Scripts concretos de QA/backup autorizados para versionado.
 # Los demas scripts y el frontend siguen excluidos.

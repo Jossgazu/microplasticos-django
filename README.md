@@ -2,6 +2,12 @@
 
 API REST en Django para registrar muestras, analizar imágenes microscópicas con el modelo YOLO11 del proyecto y consultar o exportar los resultados.
 
+## Integración y entrega continuas
+
+GitHub Actions valida cada push de rama y cada pull request con Ruff, la suite de Django, migraciones en PostgreSQL 16 y una prueba HTTP con Nginx. Cuando pasan los controles, construye la imagen del backend y ejecuta `manage.py check` dentro del contenedor.
+
+En los pushes a `master`, el mismo flujo publica la imagen verificada en `ghcr.io/jossgazu/microplasticos-django:<SHA-del-commit>`. El despliegue del VPS se gestiona en Dokploy.
+
 ## Funcionalidad incluida
 
 - Registro de investigadores e inicio de sesión con correo o nombre de usuario.

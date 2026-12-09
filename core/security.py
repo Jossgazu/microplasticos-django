@@ -1,8 +1,9 @@
 """Cabeceras de seguridad que pueden introducirse sin romper los scripts actuales."""
 
+from urllib.parse import unquote
+
 from django.conf import settings
 from django.http import HttpResponseNotFound
-from urllib.parse import unquote
 
 
 class LegacyPublicMediaBlockMiddleware:

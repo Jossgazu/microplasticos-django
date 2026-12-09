@@ -1,6 +1,7 @@
 """Configuración aislada para ejecutar pruebas sin depender de PostgreSQL."""
 
 from .settings import *  # noqa: F401,F403
+from .settings import REST_FRAMEWORK as BASE_REST_FRAMEWORK
 from .settings import STORAGES as BASE_STORAGES
 
 DATABASES = {
@@ -23,9 +24,9 @@ CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'
 # evitar falsos 429 por acumulación entre casos. Las pruebas dedicadas de
 # seguridad fuerzan límites pequeños mediante @override_settings.
 REST_FRAMEWORK = {
-    **REST_FRAMEWORK,
+    **BASE_REST_FRAMEWORK,
     "DEFAULT_THROTTLE_RATES": {
-        **REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
+        **BASE_REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
         "auth_register": "10000/hour",
         "auth_login": "10000/min",
         "auth_refresh": "10000/min",
