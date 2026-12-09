@@ -58,7 +58,7 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
-          docker build --tag "$image" .
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "$image" .
       - name: Comprobar Django dentro de la imagen
         run: |
           docker run --rm \
