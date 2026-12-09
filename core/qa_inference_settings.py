@@ -1,5 +1,9 @@
-﻿"""QA exclusivamente local. No activar en producción ni publicar en Dokploy."""
+"""QA exclusivamente local. No activar en producción ni publicar en Dokploy."""
+import os as _os
+
+from .settings import BASE_DIR
 from .test_settings import *  # noqa: F401,F403
+
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'qa' / 'practica9' / 'rendimiento' / 'cp_qa_v2_20261110.sqlite3'}}
 MEDIA_ROOT = BASE_DIR / 'qa' / 'practica9' / 'rendimiento' / 'media_qa_v2_20261110'
 ALLOWED_HOSTS = ['127.0.0.1','localhost']
@@ -15,7 +19,7 @@ CSRF_COOKIE_SECURE=False
 SESSION_COOKIE_SECURE=False
 
 # Repetición opcional con PostgreSQL aislado para evitar los locks de SQLite.
-import os as _os
+
 if _os.environ.get('PFC_QA_PG_PORT'):
     DATABASES = {'default': {
         'ENGINE': 'django.db.backends.postgresql',

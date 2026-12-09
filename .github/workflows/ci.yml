@@ -1,0 +1,76 @@
+name: CI/CD del backend
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Calidad y pruebas Django
+    runs-on: ubuntu-latest
+    env:
+      DJANGO_SETTINGS_MODULE: core.test_settings
+      SECRET_KEY: isolated-tests-only-abcdefghijklmnopqrstuvwxyz-0123456789
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_NAME: unused_sqlite_ci
+      DATABASE_USER: unused_sqlite_ci
+      DATABASE_PASSWORD: unused_sqlite_ci
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: "5432"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias bloqueadas
+        run: uv sync --locked
+      - name: Analizar código
+        run: uvx ruff@0.17.6 check apps core scripts manage.py
+      - name: Detectar migraciones pendientes
+        run: uv run --frozen python manage.py makemigrations --check --dry-run
+      - name: Ejecutar la suite
+        run: uv run --frozen python manage.py test apps.api
+
+  postgres:
+    uses: ./.github/workflows/postgres-migrations.yml
+
+  nginx:
+    uses: ./.github/workflows/private-media-transport.yml
+
+  image:
+    name: Construir y verificar imagen
+    needs: [backend, postgres, nginx]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construir imagen del commit
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          docker build --tag "$image" .
+      - name: Comprobar Django dentro de la imagen
+        run: |
+          docker run --rm \
+            -e SECRET_KEY=isolated-tests-only-abcdefghijklmnopqrstuvwxyz-0123456789 \
+            -e ALLOWED_HOSTS=localhost \
+            -e DATABASE_NAME=ci -e DATABASE_USER=ci -e DATABASE_PASSWORD=ci \
+            -e DATABASE_HOST=127.0.0.1 -e DATABASE_PORT=5432 \
+            "$IMAGE" /app/.venv/bin/python manage.py check
+      - name: Publicar imagen verificada en GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
